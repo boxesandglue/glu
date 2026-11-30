@@ -72,7 +72,7 @@ func fontShape(l *lua.State) int {
 		}
 	}
 
-	atoms := f.Value.Shape(text, features, nil)
+	atoms := f.Value.Shape(text, features)
 
 	// Return as array of atoms
 	l.NewTable()
