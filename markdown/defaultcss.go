@@ -105,10 +105,11 @@ table {
 	border-collapse: collapse;
 }
 
+/* No rules, as in a browser: a document or package draws the lines it
+   wants and does not have to take away a default one first. */
 th {
 	font-weight: bold;
 	padding: 2pt 6pt;
-	border-bottom: 1pt solid black;
 	line-height: 1.2;
 }
 
