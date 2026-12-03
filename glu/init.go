@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"text/template"
+	"time"
 
 	"github.com/boxesandglue/glu/internal/errkind"
 )
@@ -16,66 +20,131 @@ import (
 //go:embed templates/*
 var templatesFS embed.FS
 
+// defaultTemplate is the template of a bare 'glu init'.
+const defaultTemplate = "report"
+
+// templateSuffix marks a template file that runs through text/template
+// when it is copied; the suffix is dropped from the file name. Other
+// files are copied byte for byte, so Lua or CSS with "{{" in it stays
+// as it is.
+const templateSuffix = ".tmpl"
+
+// initNow is the clock of the date function, replaced in tests.
+var initNow = time.Now
+
+// projectTemplate is a template that glu init can copy: one of the
+// search path, a directory <name>/template/, or one built into glu.
+type projectTemplate struct {
+	Name   string
+	FS     fs.FS  // the files of the template, rooted at the template
+	Origin string // the template directory, or "built-in"
+}
+
 // runInit handles `glu init` arguments. Pure positional grammar
 // because the top-level optionparser would intercept any --foo
 // flag (notably --template, which already means Go text/template
 // expansion in Markdown mode).
 //
-//	glu init                       → scaffold "report" in cwd
-//	glu init list                  → print available templates
-//	glu init <dir>                 → scaffold "report" in <dir>
-//	glu init <dir> <template>      → scaffold <template> in <dir>
+//	glu init                       → "report" in the current directory
+//	glu init list                  → print the available templates
+//	glu init <template>            → <template> in the current directory
+//	glu init <template> <dir>      → <template> in <dir>
 //
-// Edge case: a target directory literally named "list" must be
-// passed as "./list" to dodge the list-subcommand special case.
-func runInit(args []string) error {
+// Templates are looked up in the directories of searchPath ($GLUPATH)
+// first, in order, then among the built-in ones, so a template of the
+// search path overrides a built-in one of the same name.
+func runInit(args []string, searchPath []string) error {
 	if len(args) == 1 && args[0] == "list" {
-		return listTemplates(os.Stdout)
+		return listTemplates(os.Stdout, searchPath)
 	}
-	target := "."
-	templateName := "report"
-	if len(args) >= 1 {
-		if strings.HasPrefix(args[0], "-") {
-			return fmt.Errorf("%w: 'glu init' takes positional arguments only ('glu init [DIR] [TEMPLATE]'). Got flag %q", errkind.Usage, args[0])
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			return fmt.Errorf("%w: 'glu init' takes positional arguments only ('glu init [TEMPLATE] [DIR]'). Got flag %q", errkind.Usage, a)
 		}
-		target = args[0]
-	}
-	if len(args) >= 2 {
-		if strings.HasPrefix(args[1], "-") {
-			return fmt.Errorf("%w: 'glu init' takes positional arguments only. Got flag %q", errkind.Usage, args[1])
-		}
-		templateName = args[1]
 	}
 	if len(args) > 2 {
-		return fmt.Errorf("%w: 'glu init' takes at most two arguments (dir, template), got %d", errkind.Usage, len(args))
+		return fmt.Errorf("%w: 'glu init' takes at most two arguments (template, dir), got %d", errkind.Usage, len(args))
 	}
-	return scaffold(target, templateName)
-}
-
-// listTemplates prints the embedded template names with a one-line
-// description derived from each template's first H1.
-func listTemplates(w io.Writer) error {
-	names, err := templateNames()
+	name, target := defaultTemplate, "."
+	if len(args) >= 1 {
+		name = args[0]
+	}
+	if len(args) == 2 {
+		target = args[1]
+	}
+	tpl, err := findTemplate(name, searchPath)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(w, "Available templates:")
-	for _, n := range names {
-		descr := templateDescription(n)
-		if descr == "" {
-			fmt.Fprintf(w, "  %s\n", n)
-		} else {
-			fmt.Fprintf(w, "  %-10s %s\n", n, descr)
-		}
+	written, err := scaffold(target, tpl)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintln(w, "\nUsage: glu init [DIR] [TEMPLATE]   (defaults: DIR=. TEMPLATE=report)")
+	fmt.Fprintf(os.Stdout, "Created glu project (%s template) in %s:\n", tpl.Name, target)
+	for _, w := range written {
+		fmt.Fprintf(os.Stdout, "  %s\n", filepath.Join(target, w))
+	}
+	if doc := mainDocument(written); doc != "" {
+		hint := "glu " + doc
+		if target != "." {
+			hint = fmt.Sprintf("cd %s && glu %s", target, doc)
+		}
+		fmt.Fprintf(os.Stdout, "\nNext: %s\n", hint)
+	}
 	return nil
 }
 
-func templateNames() ([]string, error) {
+// validTemplateName reports whether name is a plain directory name.
+// "list" is the subcommand, not a template.
+func validTemplateName(name string) bool {
+	return name != "" && name != "." && name != ".." && name != "list" && !strings.ContainsAny(name, `/\`)
+}
+
+// templateIn returns the template called name in the search path
+// directory dir: dir/name/template/ must be a directory.
+func templateIn(dir, name string) (projectTemplate, bool) {
+	root := filepath.Join(dir, name, "template")
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return projectTemplate{}, false
+	}
+	return projectTemplate{Name: name, FS: os.DirFS(root), Origin: root}, true
+}
+
+// templatesIn returns the names of the templates directly below the
+// search path directory dir, sorted.
+func templatesIn(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() || !validTemplateName(e.Name()) {
+			continue
+		}
+		if _, ok := templateIn(dir, e.Name()); ok {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+// builtinTemplate returns the built-in template called name.
+func builtinTemplate(name string) (projectTemplate, bool) {
+	if info, err := fs.Stat(templatesFS, "templates/"+name); err != nil || !info.IsDir() {
+		return projectTemplate{}, false
+	}
+	sub, err := fs.Sub(templatesFS, "templates/"+name)
+	if err != nil {
+		return projectTemplate{}, false
+	}
+	return projectTemplate{Name: name, FS: sub, Origin: "built-in"}, true
+}
+
+func builtinTemplateNames() []string {
 	entries, err := fs.ReadDir(templatesFS, "templates")
 	if err != nil {
-		return nil, fmt.Errorf("%w: reading embedded templates: %s", errkind.IO, err.Error())
+		return nil
 	}
 	var names []string
 	for _, e := range entries {
@@ -83,20 +152,107 @@ func templateNames() ([]string, error) {
 			names = append(names, e.Name())
 		}
 	}
-	sort.Strings(names)
-	return names, nil
+	return names
 }
 
-// templateDescription extracts the first H1 line from index.md as
-// a one-line description, skipping any YAML frontmatter.
-func templateDescription(name string) string {
-	data, err := fs.ReadFile(templatesFS, "templates/"+name+"/index.md")
-	if err != nil {
+// allTemplates returns every template glu init can find, one per
+// name: the first of the search path, else the built-in one. Sorted
+// by name.
+func allTemplates(searchPath []string) []projectTemplate {
+	byName := map[string]projectTemplate{}
+	for _, dir := range searchPath {
+		for _, name := range templatesIn(dir) {
+			if _, seen := byName[name]; !seen {
+				tpl, _ := templateIn(dir, name)
+				byName[name] = tpl
+			}
+		}
+	}
+	for _, name := range builtinTemplateNames() {
+		if _, seen := byName[name]; !seen {
+			tpl, _ := builtinTemplate(name)
+			byName[name] = tpl
+		}
+	}
+	all := make([]projectTemplate, 0, len(byName))
+	for _, tpl := range byName {
+		all = append(all, tpl)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })
+	return all
+}
+
+// findTemplate looks name up in the search path, then among the
+// built-in templates.
+func findTemplate(name string, searchPath []string) (projectTemplate, error) {
+	if !validTemplateName(name) {
+		return projectTemplate{}, fmt.Errorf("%w: %q is not a template name", errkind.Usage, name)
+	}
+	for _, dir := range searchPath {
+		if tpl, ok := templateIn(dir, name); ok {
+			return tpl, nil
+		}
+	}
+	if tpl, ok := builtinTemplate(name); ok {
+		return tpl, nil
+	}
+	var names []string
+	for _, tpl := range allTemplates(searchPath) {
+		names = append(names, tpl.Name)
+	}
+	return projectTemplate{}, fmt.Errorf("%w: unknown template %q (usage: glu init [TEMPLATE] [DIR]). Available: %s",
+		errkind.Usage, name, strings.Join(names, ", "))
+}
+
+// listTemplates prints the templates with their origin and a one-line
+// description taken from the main document.
+func listTemplates(w io.Writer, searchPath []string) error {
+	fmt.Fprintln(w, "Available templates:")
+	for _, tpl := range allTemplates(searchPath) {
+		line := fmt.Sprintf("  %-12s", tpl.Name)
+		if descr := templateDescription(tpl.FS); descr != "" {
+			line += " " + descr
+		}
+		if tpl.Origin != "built-in" {
+			line += " (" + tpl.Origin + ")"
+		}
+		fmt.Fprintln(w, line)
+	}
+	fmt.Fprintf(w, "\nUsage: glu init [TEMPLATE] [DIR]   (defaults: TEMPLATE=%s DIR=.)\n", defaultTemplate)
+	fmt.Fprintf(w, "Your own templates: <dir>/<name>/template/ in $GLUPATH, see 'glu --help'.\n")
+	return nil
+}
+
+// templateDescription returns the first H1 of the template's main
+// Markdown file, or its front-matter title.
+func templateDescription(fsys fs.FS) string {
+	var files []string
+	if entries, err := fs.ReadDir(fsys, "."); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				files = append(files, e.Name())
+			}
+		}
+	}
+	doc := mainDocument(files)
+	if doc == "" {
 		return ""
 	}
+	data, err := fs.ReadFile(fsys, doc)
+	if err != nil {
+		if data, err = fs.ReadFile(fsys, doc+templateSuffix); err != nil {
+			return ""
+		}
+	}
 	s := strings.TrimLeft(string(data), " \t\r\n")
+	title := ""
 	if strings.HasPrefix(s, "---") {
 		if i := strings.Index(s[3:], "\n---"); i >= 0 {
+			for _, line := range strings.Split(s[3:3+i], "\n") {
+				if v, ok := strings.CutPrefix(strings.TrimSpace(line), "title:"); ok {
+					title = strings.Trim(strings.TrimSpace(v), `"'`)
+				}
+			}
 			s = s[3+i+4:]
 		}
 	}
@@ -106,71 +262,124 @@ func templateDescription(name string) string {
 			return strings.TrimSpace(line[2:])
 		}
 	}
+	return title
+}
+
+// mainDocument picks the document to render from a list of file names
+// (template files with or without their .tmpl suffix): index.md if
+// present, else the only Markdown or HTML file at the top level.
+func mainDocument(files []string) string {
+	var docs []string
+	for _, f := range files {
+		f = strings.TrimSuffix(f, templateSuffix)
+		if strings.ContainsAny(f, `/\`) {
+			continue
+		}
+		switch strings.ToLower(path.Ext(f)) {
+		case ".md", ".html":
+			if f == "index.md" {
+				return f
+			}
+			docs = append(docs, f)
+		}
+	}
+	if len(docs) == 1 {
+		return docs[0]
+	}
 	return ""
 }
 
-// scaffold copies the named template tree into dir, refusing to
-// overwrite any existing file. dir is created (with parents) if it
-// doesn't yet exist.
-func scaffold(dir, templateName string) error {
-	names, err := templateNames()
+// germanMonths are the month names of the "de" date style; Go's time
+// formatting knows English names only.
+var germanMonths = [...]string{"Januar", "Februar", "März", "April", "Mai", "Juni",
+	"Juli", "August", "September", "Oktober", "November", "Dezember"}
+
+// formatDate renders t in a named style or a Go reference-time layout.
+func formatDate(t time.Time, style string) (string, error) {
+	switch style {
+	case "de":
+		return fmt.Sprintf("%d. %s %d", t.Day(), germanMonths[t.Month()-1], t.Year()), nil
+	case "en":
+		return t.Format("January 2, 2006"), nil
+	case "iso":
+		return t.Format("2006-01-02"), nil
+	}
+	if s := t.Format(style); s != style {
+		return s, nil
+	}
+	return "", fmt.Errorf("unknown date style %q (de, en, iso or a Go layout such as \"02.01.2006\")", style)
+}
+
+// expandTemplate runs a .tmpl file through text/template.
+func expandTemplate(name string, data []byte, now time.Time) ([]byte, error) {
+	funcs := template.FuncMap{
+		"date": func(style string) (string, error) { return formatDate(now, style) },
+	}
+	tmpl, err := template.New(name).Option("missingkey=error").Funcs(funcs).Parse(string(data))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	valid := false
-	for _, n := range names {
-		if n == templateName {
-			valid = true
-			break
-		}
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, nil); err != nil {
+		return nil, err
 	}
-	if !valid {
-		return fmt.Errorf("%w: unknown template %q. Available: %s", errkind.Usage, templateName, strings.Join(names, ", "))
-	}
+	return buf.Bytes(), nil
+}
 
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("%w: creating %s: %s", errkind.IO, dir, err.Error())
+// scaffold copies the template into dir and returns the written file
+// names relative to dir. Files ending in .tmpl are expanded and lose
+// the suffix. Nothing is written if a template file fails or any
+// target file exists already. dir is created (with parents) if needed.
+func scaffold(dir string, tpl projectTemplate) ([]string, error) {
+	type outFile struct {
+		rel  string
+		data []byte
 	}
-
-	root := "templates/" + templateName
-	var written []string
-	err = fs.WalkDir(templatesFS, root, func(p string, d fs.DirEntry, err error) error {
+	now := initNow()
+	var files []outFile
+	err := fs.WalkDir(tpl.FS, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
 			return nil
 		}
-		rel := strings.TrimPrefix(p, root+"/")
-		dest := filepath.Join(dir, rel)
-		if _, err := os.Stat(dest); err == nil {
-			return fmt.Errorf("%w: refusing to overwrite existing file %s", errkind.IO, dest)
+		if d.Name() == ".DS_Store" {
+			return nil // Finder metadata of the template directory
 		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-			return fmt.Errorf("%w: creating dir %s: %s", errkind.IO, filepath.Dir(dest), err.Error())
-		}
-		data, err := fs.ReadFile(templatesFS, p)
+		data, err := fs.ReadFile(tpl.FS, p)
 		if err != nil {
-			return fmt.Errorf("%w: reading template %s: %s", errkind.IO, p, err.Error())
+			return fmt.Errorf("%w: reading template file %s: %s", errkind.IO, p, err.Error())
 		}
-		if err := os.WriteFile(dest, data, 0644); err != nil {
-			return fmt.Errorf("%w: writing %s: %s", errkind.IO, dest, err.Error())
+		rel := p
+		if strings.HasSuffix(p, templateSuffix) {
+			rel = strings.TrimSuffix(p, templateSuffix)
+			if data, err = expandTemplate(p, data, now); err != nil {
+				return fmt.Errorf("%w: template %s: %s", errkind.Usage, p, err.Error())
+			}
 		}
-		written = append(written, rel)
+		files = append(files, outFile{rel: rel, data: data})
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	fmt.Fprintf(os.Stdout, "Created glu project (%s template) in %s:\n", templateName, dir)
-	for _, w := range written {
-		fmt.Fprintf(os.Stdout, "  %s\n", filepath.Join(dir, w))
+	for _, f := range files {
+		dest := filepath.Join(dir, filepath.FromSlash(f.rel))
+		if _, err := os.Stat(dest); err == nil {
+			return nil, fmt.Errorf("%w: refusing to overwrite existing file %s", errkind.IO, dest)
+		}
 	}
-	hint := "glu index.md"
-	if dir != "." {
-		hint = fmt.Sprintf("cd %s && glu index.md", dir)
+	written := make([]string, 0, len(files))
+	for _, f := range files {
+		dest := filepath.Join(dir, filepath.FromSlash(f.rel))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return written, fmt.Errorf("%w: creating dir %s: %s", errkind.IO, filepath.Dir(dest), err.Error())
+		}
+		if err := os.WriteFile(dest, f.data, 0o644); err != nil {
+			return written, fmt.Errorf("%w: writing %s: %s", errkind.IO, dest, err.Error())
+		}
+		written = append(written, filepath.FromSlash(f.rel))
 	}
-	fmt.Fprintf(os.Stdout, "\nNext: %s\n", hint)
-	return nil
+	return written, nil
 }

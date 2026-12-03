@@ -177,10 +177,10 @@ func countFonts(dir string) int {
 	return n
 }
 
-// checkSearchPath reports each directory of the search path value and
+// checkSearchPath reports each directory of the search path value with
 // the packages it holds (directories <name>/ with <name>.css or
-// <name>.lua, loadable with use:). Missing directories are warnings:
-// glu skips them.
+// <name>.lua, loadable with use:) and the templates (<name>/template/,
+// for glu init). Missing directories are warnings: glu skips them.
 func (d *doctor) checkSearchPath(value string) {
 	dirs := markdown.ParseSearchPath(value)
 	if len(dirs) == 0 {
@@ -198,10 +198,12 @@ func (d *doctor) checkSearchPath(value string) {
 			continue
 		}
 		pkgs := markdown.ListPackages(dir)
-		if len(pkgs) == 0 {
-			d.ok("%s (no packages)", dir)
+		tpls := templatesIn(dir)
+		if len(pkgs) == 0 && len(tpls) == 0 {
+			d.ok("%s (no packages or templates)", dir)
 			continue
 		}
+		msg := dir
 		names := make([]string, len(pkgs))
 		for i, pkg := range pkgs {
 			var parts []string
@@ -213,7 +215,13 @@ func (d *doctor) checkSearchPath(value string) {
 			}
 			names[i] = pkg.Name + " (" + strings.Join(parts, "+") + ")"
 		}
-		d.ok("%s, packages: %s", dir, strings.Join(names, ", "))
+		if len(names) > 0 {
+			msg += ", packages: " + strings.Join(names, ", ")
+		}
+		if len(tpls) > 0 {
+			msg += ", templates: " + strings.Join(tpls, ", ")
+		}
+		d.ok("%s", msg)
 	}
 }
 

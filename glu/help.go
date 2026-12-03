@@ -9,7 +9,7 @@ Usage: glu [options] <filename.lua|filename.md|filename.html>
        glu [options] --input-format md -o out.pdf -   (read from stdin)
        glu doctor                                     (environment checks)
        glu completion bash|zsh|fish                   (shell completion)
-       glu init [DIR] [TEMPLATE]                      (scaffold a project)
+       glu init [TEMPLATE] [DIR]                      (scaffold a project)
        glu init list                                  (list templates)
 
 EXAMPLES
@@ -48,10 +48,17 @@ EXAMPLES
       Lua modules next to offer.md first, then in ~/glu-packages.
       'glu doctor' lists the packages it finds there.
 
-  glu init mydoc report
+  glu init report mydoc
       Scaffold a new glu project in ./mydoc using the 'report' template
-      (index.md + index.lua + style.css). Run 'glu init list' to see
-      all available templates.
+      (index.md + style.css). Without a directory the files go into
+      the current one. Run 'glu init list' to see all templates.
+
+  glu init offer
+      Copy your own template offer from $GLUPATH: a directory
+      offer/template/ there. Its files ending in .tmpl run through Go
+      text/template and lose the suffix; {{ date "de" }} inserts today
+      as 3. Dezember 2026 ("en", "iso" or a Go layout such as
+      "02.01.2006" also work). Other files are copied as they are.
 
   glu completion zsh > ~/.zfunc/_glu
       Generate shell completion. Supported: bash, zsh, fish.
@@ -80,7 +87,8 @@ AUX FILE
 ENVIRONMENT
 
   GLUPATH          directories (separated like PATH) searched after the
-                   document's own directory, like TEXINPUTS for TeX
+                   document's own directory, like TEXINPUTS for TeX;
+                   glu init looks there for templates before its own
   SOURCE_DATE_EPOCH  fixed PDF creation date (see --source-date-epoch)
 
 EXIT CODES

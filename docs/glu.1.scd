@@ -140,19 +140,25 @@ forwarded — see *MULTI-CALL BINARY*.
 *help*
 	Same as *--help*.
 
-*init* [_DIR_] [_TEMPLATE_]
-	Scaffold a new glu project in _DIR_ (default: current directory)
-	from _TEMPLATE_ (default: *report*). Refuses to overwrite any
-	existing file. The available templates are *bare* (one
-	_index.md_), *report* (_index.md_ + _index.lua_ + _style.css_),
+*init* [_TEMPLATE_] [_DIR_]
+	Scaffold a new glu project from _TEMPLATE_ (default: *report*) in
+	_DIR_ (default: current directory). Refuses to overwrite any
+	existing file; then nothing is written. The built-in templates
+	are *bare* (one _index.md_), *report* (_index.md_ + _style.css_),
 	and *pdfua* (_index.md_ pre-configured for tagged-PDF/UA
 	output).
 
-	*glu init list* prints the available templates with a one-line
-	description each.
+	Your own templates live in *GLUPATH*: a directory
+	_name_/_template_/ in one of its entries is the template _name_.
+	The search path comes first, so it can override a built-in
+	template. Files ending in _.tmpl_ run through Go text/template and
+	lose the suffix; *{{ date "de" }}* inserts the current date as
+	_3. Dezember 2026_, *"en"* as _December 3, 2026_, *"iso"* as
+	_2026-12-03_, any other argument is a Go time layout such as
+	*"02.01.2006"*. All other files are copied unchanged.
 
-	A target directory literally named "list" needs to be passed as
-	*./list* to dodge the list-subcommand special case.
+	*glu init list* prints the available templates with a one-line
+	description and, for those of the search path, their directory.
 
 *completion* _SHELL_
 	Write a shell completion script to stdout. _SHELL_ is *bash*,
@@ -400,7 +406,8 @@ _<output>.log_
 	*TEXINPUTS* for TeX. Outside *--safe* each directory also goes in
 	front of *package.path* (_dir/?.lua_ and _dir/?/init.lua_), so
 	*require()* finds modules there. Relative entries resolve against
-	the working directory at startup.
+	the working directory at startup. *glu init* looks there for
+	templates (_name_/_template_/) before its built-in ones.
 
 *LUA_PATH*
 	The standard Lua module path; it stays behind the *GLUPATH*

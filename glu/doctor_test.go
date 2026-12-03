@@ -10,7 +10,7 @@ import (
 
 func TestDoctorSearchPath(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"pkgs/offer/offer.css", "pkgs/offer/offer.lua", "empty/readme.txt", "file"} {
+	for _, name := range []string{"pkgs/offer/offer.css", "pkgs/offer/offer.lua", "pkgs/letter/template/letter.md", "empty/readme.txt", "file"} {
 		p := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -32,8 +32,8 @@ func TestDoctorSearchPath(t *testing.T) {
 	d.checkSearchPath(value)
 	got := out.String()
 	for _, want := range []string{
-		"[OK]   " + filepath.Join(root, "pkgs") + ", packages: offer (css+lua)",
-		"[OK]   " + filepath.Join(root, "empty") + " (no packages)",
+		"[OK]   " + filepath.Join(root, "pkgs") + ", packages: offer (css+lua), templates: letter",
+		"[OK]   " + filepath.Join(root, "empty") + " (no packages or templates)",
 		"[WARN] " + filepath.Join(root, "missing") + " does not exist",
 		"[WARN] " + filepath.Join(root, "file") + " is not a directory",
 	} {

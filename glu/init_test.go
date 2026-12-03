@@ -1,0 +1,205 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/boxesandglue/glu/internal/errkind"
+)
+
+// writeFiles creates the files below root, with their content.
+func writeFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func fixClock(t *testing.T, year int, month time.Month, day int) {
+	t.Helper()
+	old := initNow
+	initNow = func() time.Time { return time.Date(year, month, day, 10, 0, 0, 0, time.Local) }
+	t.Cleanup(func() { initNow = old })
+}
+
+func readFile(t *testing.T, p string) string {
+	t.Helper()
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestInitBuiltin(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "doc")
+	if err := runInit([]string{"bare", dir}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "index.md")); err != nil {
+		t.Errorf("bare template: %s", err)
+	}
+}
+
+// The template name comes first; the old form 'glu init DIR' now names
+// an unknown template and says how to call init.
+func TestInitOldGrammar(t *testing.T) {
+	err := runInit([]string{"mydoc"}, nil)
+	if !errors.Is(err, errkind.Usage) {
+		t.Fatalf("err = %v, want a usage error", err)
+	}
+	for _, want := range []string{`unknown template "mydoc"`, "glu init [TEMPLATE] [DIR]", "bare, pdfua, report"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+}
+
+func TestInitSearchPathTemplate(t *testing.T) {
+	fixClock(t, 2026, time.March, 4)
+	gp := t.TempDir()
+	writeFiles(t, gp, map[string]string{
+		"angebot/template/angebot.md.tmpl": "---\ntitle: Angebot\ndatum: {{ date \"de\" }}\n---\n",
+		"angebot/template/notes.lua":       "local t = {{1, 2}}\n",
+		"angebot/template/.DS_Store":       "",
+		// The same name as a built-in template: the search path wins.
+		"report/template/index.md": "# My report\n",
+	})
+	dir := filepath.Join(t.TempDir(), "out")
+	if err := runInit([]string{"angebot", dir}, []string{gp}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, "angebot.md")); !strings.Contains(got, "datum: 4. März 2026\n") {
+		t.Errorf("angebot.md not expanded:\n%s", got)
+	}
+	if got := readFile(t, filepath.Join(dir, "notes.lua")); got != "local t = {{1, 2}}\n" {
+		t.Errorf("notes.lua changed: %q", got)
+	}
+	for _, name := range []string{"angebot.md.tmpl", ".DS_Store"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("%s was copied", name)
+		}
+	}
+
+	dir = filepath.Join(t.TempDir(), "report")
+	if err := runInit([]string{"report", dir}, []string{gp}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, "index.md")); got != "# My report\n" {
+		t.Errorf("built-in report not overridden: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "style.css")); err == nil {
+		t.Error("style.css of the built-in report was copied")
+	}
+}
+
+// An existing file stops init before anything is written.
+func TestInitNoOverwrite(t *testing.T) {
+	gp := t.TempDir()
+	writeFiles(t, gp, map[string]string{
+		"letter/template/a.md":  "a",
+		"letter/template/b.css": "b",
+	})
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"b.css": "mine"})
+	err := runInit([]string{"letter", dir}, []string{gp})
+	if !errors.Is(err, errkind.IO) {
+		t.Fatalf("err = %v, want an IO error", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a.md")); err == nil {
+		t.Error("a.md was written although b.css exists")
+	}
+	if got := readFile(t, filepath.Join(dir, "b.css")); got != "mine" {
+		t.Errorf("b.css overwritten: %q", got)
+	}
+}
+
+// A broken template file stops init before anything is written.
+func TestInitTemplateError(t *testing.T) {
+	gp := t.TempDir()
+	writeFiles(t, gp, map[string]string{
+		"x/template/a.md":      "a",
+		"x/template/b.md.tmpl": "{{ date \"klingon\" }}",
+	})
+	dir := filepath.Join(t.TempDir(), "out")
+	err := runInit([]string{"x", dir}, []string{gp})
+	if !errors.Is(err, errkind.Usage) || !strings.Contains(err.Error(), "unknown date style") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("target directory created although the template failed")
+	}
+}
+
+func TestInitTemplateNames(t *testing.T) {
+	for _, name := range []string{"../x", "a/b", ".", "list"} {
+		if _, err := findTemplate(name, nil); !errors.Is(err, errkind.Usage) {
+			t.Errorf("findTemplate(%q) = %v, want a usage error", name, err)
+		}
+	}
+}
+
+func TestFormatDate(t *testing.T) {
+	d := time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC)
+	for style, want := range map[string]string{
+		"de":         "3. Dezember 2026",
+		"en":         "December 3, 2026",
+		"iso":        "2026-12-03",
+		"02.01.2006": "03.12.2026",
+	} {
+		if got, err := formatDate(d, style); err != nil || got != want {
+			t.Errorf("formatDate(%q) = %q, %v; want %q", style, got, err, want)
+		}
+	}
+	if _, err := formatDate(d, "german"); err == nil {
+		t.Error("unknown style accepted")
+	}
+}
+
+func TestInitList(t *testing.T) {
+	gp := t.TempDir()
+	writeFiles(t, gp, map[string]string{
+		"angebot/template/angebot.md.tmpl": "---\ntitle: Angebot\n---\n\nText\n",
+	})
+	var out bytes.Buffer
+	if err := listTemplates(&out, []string{gp}); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"angebot      Angebot (" + filepath.Join(gp, "angebot", "template") + ")",
+		"  bare",
+		"Usage: glu init [TEMPLATE] [DIR]",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("list lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestMainDocument(t *testing.T) {
+	for _, c := range []struct {
+		files []string
+		want  string
+	}{
+		{[]string{"style.css", "index.md"}, "index.md"},
+		{[]string{"angebot.md.tmpl", "x.lua"}, "angebot.md"},
+		{[]string{"a.md", "b.md"}, ""},
+		{[]string{filepath.Join("sub", "a.md")}, ""},
+	} {
+		if got := mainDocument(c.files); got != c.want {
+			t.Errorf("mainDocument(%v) = %q, want %q", c.files, got, c.want)
+		}
+	}
+}
