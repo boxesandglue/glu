@@ -215,6 +215,10 @@ type Options struct {
 	// document's own directory, in order. The CLI fills it from $GLUPATH
 	// (see ParseSearchPath). Nil means document-relative lookup only.
 	SearchPath []string
+	// Use lists packages to load in addition to the use: front-matter
+	// key, comma- or space-separated (the --use CLI flag). In HTML mode
+	// it is the only source of packages.
+	Use string
 }
 
 // resolveOutput chooses the actual PDF output path: opts.OutputPath if
@@ -348,10 +352,16 @@ func ProcessFile(filename string, opts Options) error {
 // runMarkdownDebug runs the Markdown pipeline far enough to satisfy
 // --markdown / --html debug flags, then returns without writing a PDF.
 func runMarkdownDebug(l *lua.State, filename, sourceDir, body string, fm Frontmatter, auxPath string, opts Options) error {
-	_ = sourceDir // unused in debug path (no PDF, no attachments)
 	luacommon.PushAny(l, any(fm.Extra))
 	l.SetGlobal("_frontmatter")
 
+	pkgs, err := DocumentPackages(fm, sourceDir, opts)
+	if err != nil {
+		return err
+	}
+	if err := loadPackagesLua(l, pkgs); err != nil {
+		return err
+	}
 	if err := loadCompanionLua(l, filename); err != nil {
 		return err
 	}
@@ -394,6 +404,13 @@ func runMarkdownPass(l *lua.State, filename, sourceDir, body string, fm Frontmat
 	luacommon.PushAny(l, any(fm.Extra))
 	l.SetGlobal("_frontmatter")
 
+	pkgs, err := DocumentPackages(fm, sourceDir, opts)
+	if err != nil {
+		return false, "", err
+	}
+	if err := loadPackagesLua(l, pkgs); err != nil {
+		return false, "", err
+	}
 	if err := loadCompanionLua(l, filename); err != nil {
 		return false, "", err
 	}
@@ -420,7 +437,7 @@ func runMarkdownPass(l *lua.State, filename, sourceDir, body string, fm Frontmat
 	if err != nil {
 		return false, "", err
 	}
-	return renderHTMLToPDF(l, htmlStr, sourceDir, outputFilename, auxPath, fm, opts, markdownOutlineCSS+markdownFootnoteCSS, oldAux)
+	return renderHTMLToPDF(l, htmlStr, sourceDir, outputFilename, auxPath, fm, opts, markdownOutlineCSS+markdownFootnoteCSS, oldAux, pkgs)
 }
 
 // mdExtensionDefaults maps the user-facing Markdown extension names
@@ -674,6 +691,13 @@ func ResolveFrontmatterCSS(baseDir, cssPath string) string {
 // before firing document_start. ProcessHTMLString passes "" to skip
 // companion loading entirely.
 func runHTMLPass(l *lua.State, htmlStr, baseDir, outputFilename, auxPath, companionLuaFilename string, opts Options) (bool, string, error) {
+	pkgs, err := DocumentPackages(Frontmatter{}, baseDir, opts)
+	if err != nil {
+		return false, "", err
+	}
+	if err := loadPackagesLua(l, pkgs); err != nil {
+		return false, "", err
+	}
 	if companionLuaFilename != "" {
 		if err := loadCompanionLua(l, companionLuaFilename); err != nil {
 			return false, "", err
@@ -719,7 +743,7 @@ func runHTMLPass(l *lua.State, htmlStr, baseDir, outputFilename, auxPath, compan
 		Lang:   language,
 		Format: format,
 	}
-	return renderHTMLToPDF(l, htmlStr, baseDir, outputFilename, auxPath, fm, opts, "", oldAux)
+	return renderHTMLToPDF(l, htmlStr, baseDir, outputFilename, auxPath, fm, opts, "", oldAux, pkgs)
 }
 
 // titleElementRE captures the text content of the first <title> element,
@@ -855,7 +879,7 @@ func applyTraces(fe *frontend.Document, cb *htmlbag.CSSBuilder, names []string) 
 // between the default stylesheet and the author layers; the Markdown
 // path passes markdownOutlineCSS and markdownFootnoteCSS, the HTML path
 // passes "".
-func renderHTMLToPDF(l *lua.State, htmlStr, baseDir, outputFilename, auxPath string, fm Frontmatter, opts Options, extraCSS string, oldAux map[string]any) (changed bool, hash string, err error) {
+func renderHTMLToPDF(l *lua.State, htmlStr, baseDir, outputFilename, auxPath string, fm Frontmatter, opts Options, extraCSS string, oldAux map[string]any, pkgs []Package) (changed bool, hash string, err error) {
 	fe, err := frontend.New(outputFilename)
 	if err != nil {
 		return false, "", fmt.Errorf("%w: creating document: %s", errkind.Typeset, err.Error())
@@ -990,6 +1014,17 @@ func renderHTMLToPDF(l *lua.State, htmlStr, baseDir, outputFilename, auxPath str
 	if extraCSS != "" {
 		if err := cb.AddCSS(extraCSS); err != nil {
 			return false, "", fmt.Errorf("%w: adding mode-specific CSS: %s", errkind.Typeset, err.Error())
+		}
+	}
+	// Package stylesheets come before everything the document says
+	// itself (papersize, css:, its own <style>), so the document can
+	// override a package, and --css still comes last.
+	for _, pkg := range pkgs {
+		if pkg.CSS == "" {
+			continue
+		}
+		if err := cb.ReadCSSFile(pkg.CSS); err != nil {
+			return false, "", fmt.Errorf("%w: package %s: reading CSS file %s: %s", errkind.IO, pkg.Name, pkg.CSS, err.Error())
 		}
 	}
 	if fm.Papersize != "" {

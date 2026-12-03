@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -20,14 +21,14 @@ import (
 const debounceInterval = 200 * time.Millisecond
 
 // watchPaths is the set of files --watch monitors: input, the
-// companion <stem>.lua (if it exists), any --css argument, and the
-// `css:` field from a Markdown file's frontmatter, looked up like the
-// render path does it, in the document's directory and then in
-// searchPath (parsed once before the watch loop starts). The list is computed once and not
-// updated mid-session — if the user changes `css: a.css` to
-// `css: b.css` in the frontmatter, b.css won't be watched until
-// the next glu invocation.
-func watchPaths(input, cssFlag string, searchPath []string) []string {
+// companion <stem>.lua (if it exists), any --css argument, and for
+// Markdown input the front-matter css: file and the CSS and Lua files
+// of the packages (use: and useFlag), looked up like the render path
+// does it: in the document's directory, then in searchPath. The list
+// is computed once and not updated mid-session: if the user changes
+// `css: a.css` to `css: b.css` in the frontmatter, b.css won't be
+// watched until the next glu invocation.
+func watchPaths(input, cssFlag, useFlag string, searchPath []string) []string {
 	paths := []string{input}
 	companion := companionLuaPath(input)
 	if companion != "" {
@@ -40,35 +41,41 @@ func watchPaths(input, cssFlag string, searchPath []string) []string {
 			paths = append(paths, cssFlag)
 		}
 	}
-	if css := frontmatterCSS(input, searchPath); css != "" {
-		paths = append(paths, css)
+	fm := frontmatterOf(input)
+	baseDir := filepath.Dir(input)
+	if fm.CSS != "" {
+		if css, err := markdown.ResolveSourceFile(baseDir, searchPath, fm.CSS); err == nil {
+			paths = append(paths, css)
+		}
+	}
+	// Resolve name by name: a package that is not found is left out
+	// here (the build itself reports it) without losing the others.
+	for _, name := range markdown.PackageNames(fm, useFlag) {
+		pkgs, err := markdown.ResolvePackages([]string{name}, baseDir, searchPath)
+		if err != nil {
+			continue
+		}
+		for _, p := range []string{pkgs[0].CSS, pkgs[0].Lua} {
+			if p != "" && !slices.Contains(paths, p) {
+				paths = append(paths, p)
+			}
+		}
 	}
 	return paths
 }
 
-// frontmatterCSS reads the input file (Markdown only) and returns
-// the resolved path to the `css:` frontmatter entry, or "" if the
-// input is not Markdown, has no frontmatter, the entry is missing,
-// or the referenced file is found neither next to the document nor in
-// searchPath. Resolution is delegated to markdown.ResolveSourceFile so
-// the watch set matches the render path.
-func frontmatterCSS(input string, searchPath []string) string {
-	if ext := filepath.Ext(input); ext != ".md" {
-		return ""
+// frontmatterOf returns the front matter of a Markdown input, or an
+// empty one for other inputs and unreadable files.
+func frontmatterOf(input string) markdown.Frontmatter {
+	if filepath.Ext(input) != ".md" {
+		return markdown.Frontmatter{}
 	}
 	data, err := os.ReadFile(input)
 	if err != nil {
-		return ""
+		return markdown.Frontmatter{}
 	}
 	fm, _ := markdown.ExtractFrontmatter(string(data))
-	if fm.CSS == "" {
-		return ""
-	}
-	resolved, err := markdown.ResolveSourceFile(filepath.Dir(input), searchPath, fm.CSS)
-	if err != nil {
-		return ""
-	}
-	return resolved
+	return fm
 }
 
 // companionLuaPath returns <stem>.lua for .md/.html inputs, or ""

@@ -26,7 +26,12 @@ type Frontmatter struct {
 	// hyperlinks), the glu counterpart of xts' <Trace> element. Accepts
 	// the same list syntax as extensions (scalar or YAML sequence) and is
 	// combined with the --trace CLI flag.
-	Trace ExtensionList  `yaml:"trace"`
+	Trace ExtensionList `yaml:"trace"`
+	// Use lists the packages the document loads, the counterpart of
+	// LaTeX's \usepackage: directories <name>/ with <name>.css and/or
+	// <name>.lua, next to the document or in $GLUPATH. Same list syntax
+	// as extensions (scalar or YAML sequence).
+	Use   ExtensionList  `yaml:"use"`
 	Extra map[string]any `yaml:"-"` // all key-value pairs (including the known ones)
 }
 

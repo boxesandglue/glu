@@ -37,10 +37,16 @@ EXAMPLES
 
   glu --watch story.md
       Rebuild story.pdf whenever story.md, story.lua (if present), the
-      --css file, or the frontmatter css: file changes. The list is
+      --css file, the frontmatter css: file, or a file of a use:
+      package changes. The list is
       computed once at watch start — editing 'css: a.css' to 'css:
       b.css' inside the frontmatter won't pick up b.css until next
       restart. Ctrl-C exits.
+
+  GLUPATH=~/glu-packages glu offer.md
+      Look up the css: file, attachments, use: packages and require()d
+      Lua modules next to offer.md first, then in ~/glu-packages.
+      'glu doctor' lists the packages it finds there.
 
   glu init mydoc report
       Scaffold a new glu project in ./mydoc using the 'report' template
@@ -56,7 +62,9 @@ FRONTMATTER (Markdown mode, YAML between '---' lines)
 
   title:           document /Title
   author:          document /Author
-  css:             extra CSS file path (relative to cwd)
+  css:             extra CSS file (next to the document, then $GLUPATH)
+  use:             packages: directories <name>/ with <name>.css and/or
+                   <name>.lua, next to the document or in $GLUPATH
   papersize:       e.g. 'a4', 'letter'
   format:          'PDF/UA' enables the accessibility pipeline
   lang:            BCP47 tag (drives /Lang and hyphenation defaults)
@@ -68,6 +76,12 @@ AUX FILE
   the _aux global) live in <output>-aux.json. glu auto-reruns up to
   --max-passes times to converge. Oscillating runs (aux flips between
   two states) abort with exit code 6.
+
+ENVIRONMENT
+
+  GLUPATH          directories (separated like PATH) searched after the
+                   document's own directory, like TEXINPUTS for TeX
+  SOURCE_DATE_EPOCH  fixed PDF creation date (see --source-date-epoch)
 
 EXIT CODES
 
