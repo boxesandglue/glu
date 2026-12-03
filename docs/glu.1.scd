@@ -38,6 +38,8 @@ forwarded — see *MULTI-CALL BINARY*.
 	Run Lua in a hardened sandbox: no *io*, *os*, *debug*, *load*,
 	*dofile*, *loadfile*, no file-system searchers in *require()*.
 	Defence-in-depth, not hermetic — see CAVEAT in safelua.go source.
+	*GLUPATH* does not extend *package.path* in this mode; the Lua part
+	of a package (see *PACKAGES*) still runs, inside the same sandbox.
 
 *--log-file* _FILE_
 	Override the log file path. Pass *-* to disable the log file
@@ -72,7 +74,13 @@ forwarded — see *MULTI-CALL BINARY*.
 	Additional CSS file loaded after defaultCSS and any front-matter
 	CSS reference. Resolved against the process working directory
 	(the front-matter *css:* reference, in contrast, resolves
-	relative to the document).
+	relative to the document, then in *GLUPATH*).
+
+*--use* _LIST_
+	Load the packages in _LIST_ (comma- or space-separated) after those
+	of the front-matter *use:* key. The only way to load packages for
+	HTML input; not allowed for a Lua script, which uses *require()*.
+	See *PACKAGES*.
 
 *--clean*
 	Remove _<output>-aux.json_ before the first pass. Useful when an
@@ -93,8 +101,9 @@ forwarded — see *MULTI-CALL BINARY*.
 	Re-render the input whenever a watched file changes. The watch
 	set is computed once at startup and contains: the input file,
 	the companion _<stem>.lua_ (if present), the *--css* argument,
-	and the *css:* field from the Markdown frontmatter (resolved
-	relative to the input document, like the render path).
+	the *css:* field from the Markdown frontmatter, and the CSS and Lua
+	files of the packages from *use:* and *--use* (all looked up like
+	the render path does it: next to the document, then in *GLUPATH*).
 	Editing the frontmatter *css:* value to a different filename
 	mid-session does not re-scan the watch set — restart *glu* in
 	that case.
@@ -170,7 +179,10 @@ Markdown mode reads YAML front matter between two *---* lines:
 |  author
 :  document /Author
 |  css
-:  extra CSS file path, resolved relative to the document
+:  extra CSS file path, resolved relative to the document, then in
+   *GLUPATH*
+|  use
+:  packages to load, a list or a comma-separated string, see _PACKAGES_
 |  papersize
 :  e.g. *a4*, *letter*
 |  format
@@ -188,7 +200,8 @@ Markdown mode reads YAML front matter between two *---* lines:
 :  *true* is the legacy spelling of *extensions: tex_math_dollars*
 |  attachments
 :  list of files to embed, each with _file_ and optional _name_,
-   _description_, _mimetype_, _afrelationship_ (default *Alternative*)
+   _description_, _mimetype_, _afrelationship_ (default *Alternative*);
+   _file_ resolves like *css*
 
 # MARKDOWN EXTENSIONS
 
@@ -261,6 +274,32 @@ For input _foo.md_ or _foo.html_, *glu* loads _foo.lua_ before running
 the pipeline. The companion script typically registers lifecycle
 callbacks via *glu.frontend.add_callback*. Stdin inputs have no
 companion script (the temp filename never matches).
+
+# PACKAGES
+
+A package bundles styling and Lua for reuse across documents, like a
+LaTeX package. It is a directory _<name>/_ holding _<name>.css_,
+_<name>.lua_ or both, plus whatever those files refer to. *use: offer*
+(or *--use offer*) looks for _offer/_ next to the document, then in
+each *GLUPATH* directory in order; the first match wins, so a local
+copy overrides a shared one. An unknown package is an IO error that
+names every directory searched.
+
+The stylesheet loads after glu's default CSS and before everything of
+the document (*papersize*, *css:*, the document's own styles), so the
+document overrides the package; *--css* still comes last. *@import*
+and *url()* inside it resolve next to the stylesheet.
+
+The Lua file runs before the companion script, like a module that
+*require()* loads: it receives the package name and directory as
+*...*, can *require()* modules from its own directory, and its return
+value becomes *package.loaded[name]*, so the document reaches it with
+*require("offer")*. Options go in the front matter under the package
+name and are read from *\_frontmatter.offer*. Give modules of a package
+distinct names (_offer_util.lua_, not _util.lua_): every loaded package
+puts its directory on *package.path*.
+
+*glu doctor* lists the packages it finds in *GLUPATH*.
 
 # AUX FILE AND AUTO-RERUN
 
@@ -343,6 +382,9 @@ elevated rights; a wrapper script passing *--as* does the job.
 _<input>.lua_
 	Companion Lua script auto-loaded for Markdown/HTML inputs.
 
+_<name>/<name>.css_, _<name>/<name>.lua_
+	A package, next to the document or in a *GLUPATH* directory.
+
 _<output>-aux.json_
 	Persisted aux/_toc state for forward-reference convergence.
 
@@ -351,6 +393,21 @@ _<output>.log_
 	*--log-file -*.
 
 # ENVIRONMENT
+
+*GLUPATH*
+	Directories, separated like *PATH*, searched after the document's
+	own directory for the *css:* file, attachments and packages, like
+	*TEXINPUTS* for TeX. Outside *--safe* each directory also goes in
+	front of *package.path* (_dir/?.lua_ and _dir/?/init.lua_), so
+	*require()* finds modules there. Relative entries resolve against
+	the working directory at startup.
+
+*LUA_PATH*
+	The standard Lua module path; it stays behind the *GLUPATH*
+	entries in *package.path*.
+
+*SOURCE_DATE_EPOCH*
+	Fixed PDF creation date, as with *--source-date-epoch*.
 
 *GOMAXPROCS*, *GOGC*
 	Standard Go runtime knobs. boxesandglue is largely single-threaded
