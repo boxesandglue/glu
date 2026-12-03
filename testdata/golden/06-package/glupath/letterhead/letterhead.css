@@ -1,7 +1,7 @@
+/* The letterhead package: page setup and the sender block. The
+   @import resolves next to this file, not next to the document. */
 @import "colors.css";
 
-/* The letterhead package: page setup and the sender block. The
-   @import above resolves next to this file, not next to the document. */
 @page { size: a6; margin: 12mm; }
 body { font-size: 9pt; }
 .sender { font-size: 7pt; border-bottom: 0.5pt solid #8b0000; padding-bottom: 2pt; }
