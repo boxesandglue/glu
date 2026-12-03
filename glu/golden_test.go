@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +31,8 @@ import (
 //	go test ./glu -run Golden -update
 //
 // Fixtures live in testdata/golden/<name>/ with input.md (or
-// input.html) and the two expected files. Single-page only — multi-
+// input.html) and the two expected files. A glupath/ directory in a
+// fixture becomes $GLUPATH for its run; otherwise GLUPATH is unset. Single-page only — multi-
 // page support is left for later.
 
 var update = flag.Bool("update", false, "regenerate golden expected.pdf / expected.png")
@@ -108,6 +110,7 @@ func runGoldenFixture(t *testing.T, dir string) {
 		"-o", outPDF,
 		input,
 	)
+	cmd.Env = fixtureEnv(dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("glu failed for %s: %v\n%s", input, err, out)
 	}
@@ -176,6 +179,28 @@ func runGoldenFixture(t *testing.T, dir string) {
 	}
 	t.Logf("PDF byte-different but visually within tolerance (%.4f%% pixel diff, threshold %.2f%%)",
 		pct, pixelDiffFailRatio*100)
+}
+
+// fixtureEnv returns the environment for rendering a fixture: the
+// test's own, without the variables that decide which files glu loads
+// (GLUPATH, LUA_PATH), so a developer's packages cannot change the
+// output. A fixture with a glupath/ directory gets it as GLUPATH.
+func fixtureEnv(dir string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GLUPATH=") || strings.HasPrefix(kv, "LUA_PATH=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	glupath := filepath.Join(dir, "glupath")
+	if info, err := os.Stat(glupath); err == nil && info.IsDir() {
+		if abs, err := filepath.Abs(glupath); err == nil {
+			glupath = abs
+		}
+		env = append(env, "GLUPATH="+glupath)
+	}
+	return env
 }
 
 func findFixtureInput(dir string) (string, error) {
