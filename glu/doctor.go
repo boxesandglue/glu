@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/boxesandglue/boxesandglue/frontend"
+
+	"github.com/boxesandglue/glu/markdown"
 )
 
 // runDoctor reports environment information useful for debugging glu
@@ -31,6 +33,9 @@ func runDoctor(out io.Writer) int {
 
 	d.section("Font directories")
 	d.checkFontDirs()
+
+	d.section("Search path ($" + markdown.SearchPathEnv + ")")
+	d.checkSearchPath(os.Getenv(markdown.SearchPathEnv))
 
 	d.section("External tools (optional)")
 	d.checkExternalTools()
@@ -170,6 +175,46 @@ func countFonts(dir string) int {
 		return nil
 	})
 	return n
+}
+
+// checkSearchPath reports each directory of the search path value and
+// the packages it holds (directories <name>/ with <name>.css or
+// <name>.lua, loadable with use:). Missing directories are warnings:
+// glu skips them.
+func (d *doctor) checkSearchPath(value string) {
+	dirs := markdown.ParseSearchPath(value)
+	if len(dirs) == 0 {
+		d.ok("not set: css:, attachments: and require() look next to the document only")
+		return
+	}
+	for _, dir := range dirs {
+		info, err := os.Stat(dir)
+		if err != nil {
+			d.warn("%s does not exist", dir)
+			continue
+		}
+		if !info.IsDir() {
+			d.warn("%s is not a directory", dir)
+			continue
+		}
+		pkgs := markdown.ListPackages(dir)
+		if len(pkgs) == 0 {
+			d.ok("%s (no packages)", dir)
+			continue
+		}
+		names := make([]string, len(pkgs))
+		for i, pkg := range pkgs {
+			var parts []string
+			if pkg.CSS != "" {
+				parts = append(parts, "css")
+			}
+			if pkg.Lua != "" {
+				parts = append(parts, "lua")
+			}
+			names[i] = pkg.Name + " (" + strings.Join(parts, "+") + ")"
+		}
+		d.ok("%s, packages: %s", dir, strings.Join(names, ", "))
+	}
 }
 
 func (d *doctor) checkExternalTools() {

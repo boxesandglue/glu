@@ -70,3 +70,56 @@ func ResolveSourceFile(baseDir string, searchPath []string, p string) (string, e
 	}
 	return "", fmt.Errorf("%w: %s not found (searched %s)", errkind.IO, p, strings.Join(searched, ", "))
 }
+
+// Package is a glu package: a directory <name>/ that holds <name>.css,
+// <name>.lua or both. CSS and Lua are absolute paths, or "" when the
+// package does not have that part.
+type Package struct {
+	Name string
+	Dir  string
+	CSS  string
+	Lua  string
+}
+
+// packageIn returns the package called name in dir, if dir/name/
+// holds name.css or name.lua as a regular file.
+func packageIn(dir, name string) (Package, bool) {
+	pkg := Package{Name: name, Dir: filepath.Join(dir, name)}
+	if info, err := os.Stat(pkg.Dir); err != nil || !info.IsDir() {
+		return Package{}, false
+	}
+	isFile := func(p string) bool {
+		info, err := os.Stat(p)
+		return err == nil && !info.IsDir()
+	}
+	if p := filepath.Join(pkg.Dir, name+".css"); isFile(p) {
+		pkg.CSS = p
+	}
+	if p := filepath.Join(pkg.Dir, name+".lua"); isFile(p) {
+		pkg.Lua = p
+	}
+	if pkg.CSS == "" && pkg.Lua == "" {
+		return Package{}, false
+	}
+	return pkg, true
+}
+
+// ListPackages returns the packages directly below dir, sorted by
+// name (os.ReadDir sorts). A directory that cannot be read has no
+// packages.
+func ListPackages(dir string) []Package {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var pkgs []Package
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if pkg, ok := packageIn(dir, e.Name()); ok {
+			pkgs = append(pkgs, pkg)
+		}
+	}
+	return pkgs
+}
