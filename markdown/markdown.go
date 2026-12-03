@@ -210,6 +210,11 @@ type Options struct {
 	// Combined (union) with the frontmatter trace: key, so an ad-hoc
 	// CLI trace does not require editing the document.
 	Trace string
+	// SearchPath lists directories in which the files a document refers
+	// to by a relative path (css:, attachments:) are looked up after the
+	// document's own directory, in order. The CLI fills it from $GLUPATH
+	// (see ParseSearchPath). Nil means document-relative lookup only.
+	SearchPath []string
 }
 
 // resolveOutput chooses the actual PDF output path: opts.OutputPath if
@@ -654,12 +659,12 @@ func ProcessHTMLFile(filename string, opts Options) error {
 	return fmt.Errorf("aux file did not converge after %d passes: %w", maxPasses, errkind.AuxNotConverged)
 }
 
-// ResolveFrontmatterCSS resolves a front-matter css: reference.
-// Relative paths resolve against the document's directory, like
-// <link href> in HTML, url() inside a stylesheet, and the
-// attachments: front-matter list; absolute paths pass through
-// unchanged. glu --watch uses the same resolution (see
-// frontmatterCSS in the CLI). (glu#3)
+// ResolveFrontmatterCSS resolves a front-matter css: reference without
+// a search path and without checking that the file exists. Relative
+// paths resolve against the document's directory, like <link href> in
+// HTML, url() inside a stylesheet, and the attachments: front-matter
+// list; absolute paths pass through unchanged (glu#3). The render path
+// and glu --watch use ResolveSourceFile, which also searches $GLUPATH.
 func ResolveFrontmatterCSS(baseDir, cssPath string) string {
 	return resolveSourcePath(baseDir, cssPath)
 }
@@ -898,7 +903,7 @@ func renderHTMLToPDF(l *lua.State, htmlStr, baseDir, outputFilename, auxPath str
 		}
 		fe.Doc.Format = f
 	}
-	if err := applyAttachments(fe, baseDir, fm.Attachments); err != nil {
+	if err := applyAttachments(fe, baseDir, opts.SearchPath, fm.Attachments); err != nil {
 		return false, "", fmt.Errorf("%w: applying attachments: %s", errkind.IO, err.Error())
 	}
 	if fm.Lang != "" {
@@ -994,7 +999,10 @@ func renderHTMLToPDF(l *lua.State, htmlStr, baseDir, outputFilename, auxPath str
 		}
 	}
 	if fm.CSS != "" {
-		cssPath := ResolveFrontmatterCSS(baseDir, fm.CSS)
+		cssPath, err := ResolveSourceFile(baseDir, opts.SearchPath, fm.CSS)
+		if err != nil {
+			return false, "", fmt.Errorf("css: %w", err)
+		}
 		if err := cb.ReadCSSFile(cssPath); err != nil {
 			return false, "", fmt.Errorf("%w: reading CSS file %s: %s", errkind.IO, cssPath, err.Error())
 		}

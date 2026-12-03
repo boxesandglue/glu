@@ -433,6 +433,16 @@ func dothings() error {
 
 	logger.Info("Start processing", "file", mainfile, "glu version", Version, "date", time.Now().Format(time.RFC3339))
 
+	searchPath := markdown.ParseSearchPath(os.Getenv(markdown.SearchPathEnv))
+	if len(searchPath) > 0 {
+		logger.Info("Search path", "dirs", strings.Join(searchPath, string(filepath.ListSeparator)))
+		for _, dir := range searchPath {
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				logger.Warn("Search path entry is not a directory", "dir", dir)
+			}
+		}
+	}
+
 	setupLua := makeSetupLua(safe)
 	if safe {
 		logger.Info("Running in --safe mode (Lua sandboxed: no io/os/debug)")
@@ -471,6 +481,7 @@ func dothings() error {
 				SourceDateEpoch: sourceDateEpoch,
 				Format:          pdfFormat,
 				Trace:           traceStr,
+				SearchPath:      searchPath,
 			}
 			if err := markdown.ProcessFile(mainfile, opts); err != nil {
 				return err
@@ -486,6 +497,7 @@ func dothings() error {
 				SourceDateEpoch: sourceDateEpoch,
 				Format:          pdfFormat,
 				Trace:           traceStr,
+				SearchPath:      searchPath,
 			}
 			if err := markdown.ProcessHTMLFile(mainfile, opts); err != nil {
 				return err
@@ -511,7 +523,7 @@ func dothings() error {
 	if watchMode {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := runWatch(ctx, watchPaths(mainfile, cssFile), build); err != nil {
+		if err := runWatch(ctx, watchPaths(mainfile, cssFile, searchPath), build); err != nil {
 			return err
 		}
 		logger.Info("Watch stopped")

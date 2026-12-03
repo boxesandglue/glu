@@ -51,7 +51,7 @@ func TestApplyAttachments(t *testing.T) {
 		{File: "a.txt", Description: "first"},
 		{File: "data.json", Name: "payload.json", MimeType: "application/json", AFRelationship: "Data"},
 	}
-	if err := applyAttachments(fe, dir, specs); err != nil {
+	if err := applyAttachments(fe, dir, nil, specs); err != nil {
 		t.Fatalf("applyAttachments: %v", err)
 	}
 	if len(fe.Doc.Attachments) != 2 {
@@ -69,7 +69,7 @@ func TestApplyAttachments(t *testing.T) {
 
 func TestApplyAttachments_MissingFile(t *testing.T) {
 	fe := newTestFrontend(t)
-	err := applyAttachments(fe, t.TempDir(), []AttachmentSpec{{File: "doesnotexist.bin"}})
+	err := applyAttachments(fe, t.TempDir(), nil, []AttachmentSpec{{File: "doesnotexist.bin"}})
 	if !errors.Is(err, errkind.IO) {
 		t.Errorf("expected errkind.IO, got %v", err)
 	}
@@ -77,7 +77,7 @@ func TestApplyAttachments_MissingFile(t *testing.T) {
 
 func TestApplyAttachments_EmptyFileField(t *testing.T) {
 	fe := newTestFrontend(t)
-	err := applyAttachments(fe, "", []AttachmentSpec{{Name: "x.txt"}})
+	err := applyAttachments(fe, "", nil, []AttachmentSpec{{Name: "x.txt"}})
 	if !errors.Is(err, errkind.Usage) {
 		t.Errorf("expected errkind.Usage, got %v", err)
 	}
@@ -85,7 +85,7 @@ func TestApplyAttachments_EmptyFileField(t *testing.T) {
 
 func TestApplyAttachments_EmptyList(t *testing.T) {
 	fe := newTestFrontend(t)
-	if err := applyAttachments(fe, "", nil); err != nil {
+	if err := applyAttachments(fe, "", nil, nil); err != nil {
 		t.Errorf("empty list should be no-op: %v", err)
 	}
 	if len(fe.Doc.Attachments) != 0 {

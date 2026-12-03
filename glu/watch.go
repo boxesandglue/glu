@@ -21,12 +21,13 @@ const debounceInterval = 200 * time.Millisecond
 
 // watchPaths is the set of files --watch monitors: input, the
 // companion <stem>.lua (if it exists), any --css argument, and the
-// `css:` field from a Markdown file's frontmatter (parsed once
-// before the watch loop starts). The list is computed once and not
+// `css:` field from a Markdown file's frontmatter, looked up like the
+// render path does it, in the document's directory and then in
+// searchPath (parsed once before the watch loop starts). The list is computed once and not
 // updated mid-session — if the user changes `css: a.css` to
 // `css: b.css` in the frontmatter, b.css won't be watched until
 // the next glu invocation.
-func watchPaths(input, cssFlag string) []string {
+func watchPaths(input, cssFlag string, searchPath []string) []string {
 	paths := []string{input}
 	companion := companionLuaPath(input)
 	if companion != "" {
@@ -39,7 +40,7 @@ func watchPaths(input, cssFlag string) []string {
 			paths = append(paths, cssFlag)
 		}
 	}
-	if css := frontmatterCSS(input); css != "" {
+	if css := frontmatterCSS(input, searchPath); css != "" {
 		paths = append(paths, css)
 	}
 	return paths
@@ -48,11 +49,10 @@ func watchPaths(input, cssFlag string) []string {
 // frontmatterCSS reads the input file (Markdown only) and returns
 // the resolved path to the `css:` frontmatter entry, or "" if the
 // input is not Markdown, has no frontmatter, the entry is missing,
-// or the referenced file does not exist on disk. Resolution is
-// delegated to markdown.ResolveFrontmatterCSS so the watch set
-// matches the render path: relative paths resolve against the
-// document's directory.
-func frontmatterCSS(input string) string {
+// or the referenced file is found neither next to the document nor in
+// searchPath. Resolution is delegated to markdown.ResolveSourceFile so
+// the watch set matches the render path.
+func frontmatterCSS(input string, searchPath []string) string {
 	if ext := filepath.Ext(input); ext != ".md" {
 		return ""
 	}
@@ -64,11 +64,11 @@ func frontmatterCSS(input string) string {
 	if fm.CSS == "" {
 		return ""
 	}
-	resolved := markdown.ResolveFrontmatterCSS(filepath.Dir(input), fm.CSS)
-	if _, err := os.Stat(resolved); err == nil {
-		return resolved
+	resolved, err := markdown.ResolveSourceFile(filepath.Dir(input), searchPath, fm.CSS)
+	if err != nil {
+		return ""
 	}
-	return ""
+	return resolved
 }
 
 // companionLuaPath returns <stem>.lua for .md/.html inputs, or ""
