@@ -58,16 +58,45 @@ func registerGluModules(l *lua.State) {
 // makeSetupLua returns a SetupLua callback that opens the chosen set
 // of standard libraries and then registers the glu modules. Called
 // once per pass for the Markdown/HTML pipelines (which need a fresh
-// state per re-run), or once total for the .lua entry path.
-func makeSetupLua(safe bool) func(l *lua.State) {
+// state per re-run), or once total for the .lua entry path. Outside
+// --safe, the directories of searchPath ($GLUPATH) go in front of
+// package.path, so require() finds modules there.
+func makeSetupLua(safe bool, searchPath []string) func(l *lua.State) {
 	return func(l *lua.State) {
 		if safe {
 			openSafeLibraries(l)
 		} else {
 			lua.OpenLibraries(l)
+			prependPackagePath(l, searchPath)
 		}
 		registerGluModules(l)
 	}
+}
+
+// prependPackagePath puts <dir>/?.lua and <dir>/?/init.lua for each
+// directory in front of package.path, in the order given, and keeps
+// what was there (the default ./?.lua or $LUA_PATH) behind them.
+func prependPackagePath(l *lua.State, dirs []string) {
+	if len(dirs) == 0 {
+		return
+	}
+	templates := make([]string, 0, 2*len(dirs)+1)
+	for _, dir := range dirs {
+		templates = append(templates, filepath.Join(dir, "?.lua"), filepath.Join(dir, "?", "init.lua"))
+	}
+	l.Global("package")
+	if !l.IsTable(-1) {
+		l.Pop(1)
+		return
+	}
+	l.Field(-1, "path")
+	if cur, ok := l.ToString(-1); ok && cur != "" {
+		templates = append(templates, cur)
+	}
+	l.Pop(1)
+	l.PushString(strings.Join(templates, ";"))
+	l.SetField(-2, "path")
+	l.Pop(1)
 }
 
 // pushArgTable populates the Lua `arg` global PUC-Rio style:
@@ -443,7 +472,7 @@ func dothings() error {
 		}
 	}
 
-	setupLua := makeSetupLua(safe)
+	setupLua := makeSetupLua(safe, searchPath)
 	if safe {
 		logger.Info("Running in --safe mode (Lua sandboxed: no io/os/debug)")
 	}
