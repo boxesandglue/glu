@@ -18,12 +18,12 @@ github.com/boxesandglue/boxesandglue v0.2.109 h1:NrjvGyVIrq1VnTSAjzzeXjr8UMb3D7N
 github.com/boxesandglue/boxesandglue v0.2.109/go.mod h1:jlOCwdC1KLiLIdEjDCvrbRo0CuyAwRCWW56rT/gWNmc=
 github.com/boxesandglue/gofpdi v1.0.26 h1:OGmo9+8bt7pvROmBapIU3CySAKIzOkMWxjsCeMm+bb4=
 github.com/boxesandglue/gofpdi v1.0.26/go.mod h1:UW30y0gG63duS5HQwI0HbKZcYVf1YUU5J4ceiVF0JAc=
-github.com/boxesandglue/hobby v0.0.6 h1:XK+/9y9zrun5QRunErabOXlVgJAffsRugDOV8ZzpifE=
-github.com/boxesandglue/hobby v0.0.6/go.mod h1:ZNXUflymi6jqi2BnUI1Q772sLVa/Zshwuk11+u56SKU=
+github.com/boxesandglue/hobby v0.0.7 h1:EKIN6RcjTDeOI5odPcfFrbhhGHhaBqpd18O+7kW61ak=
+github.com/boxesandglue/hobby v0.0.7/go.mod h1:8hzweYLyU4BWiPIpV2D/mA3q+pwWO21PWw3x12Ts3bw=
 github.com/boxesandglue/htmlbag v0.0.111 h1:1/iynomSsI7s4+/8MIsr6KNfIXjVMdjRa1gJs+x9krg=
 github.com/boxesandglue/htmlbag v0.0.111/go.mod h1:7YF/mEDjg36e/7NHkryivhoXkhovLWCi1XSz7rHeuuM=
-github.com/boxesandglue/mpgo v0.1.6 h1:OOheGAJxtxUoMqah/wY4+Z2lKEPyymZIRQFUSGdx0jE=
-github.com/boxesandglue/mpgo v0.1.6/go.mod h1:CSdH7HVFUh6nx6+Hraei99Oiezq4bPcj0gruOv9X+cA=
+github.com/boxesandglue/mpgo v0.1.8 h1:mkfDFTj6TbzPLosfFtIZ06QIdJwFe2qHCkx1+QBXt/0=
+github.com/boxesandglue/mpgo v0.1.8/go.mod h1:F5LpboW/fPg/vaaJcpNJOvI6wmQnjWuMSPuG6DuCcWY=
 github.com/boxesandglue/svgreader v0.0.10 h1:ZQrTtqVN33Yp182gKTHfGWuGNh20OewDQ2dzGId8W2w=
 github.com/boxesandglue/svgreader v0.0.10/go.mod h1:EGGvqEiNQsKBrnLYqDfMznN044fFcKkCHrXDLYJ56IY=
 github.com/boxesandglue/textshape v0.0.23 h1:i/uiEounH4I5oOkuXFN8Uhv5ak/FM1BWC9/jGFwTLIM=
