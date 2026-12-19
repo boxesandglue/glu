@@ -18,6 +18,9 @@ boxesandglue typesetting library (a Go port of the TeX line breaking,
 hyphenation, and font shaping algorithms). The CLI dispatches on the
 input file's extension: *.md*, *.html*/*.htm*, or *.lua*.
 
+Relative paths of images and stylesheets in a document refer to the
+directory of the document, not to the working directory.
+
 When invoked under a non-glu name via a symlink, *glu* runs the
 adjacent _<basename>.lua_ script with all positional arguments
 forwarded — see *MULTI-CALL BINARY*.
@@ -68,7 +71,8 @@ forwarded — see *MULTI-CALL BINARY*.
 *--input-format* _md_|_html_|_lua_
 	Required when reading from stdin (input *-*). Picks the pipeline
 	used for the stdin payload; companion .lua files are *not* loaded
-	for stdin input.
+	for stdin input. Relative paths in the document are looked up in the
+	working directory.
 
 *--manifest* _FILE_
 	Write a JSON sidecar with pages, passes, duration_ms, generated_at,

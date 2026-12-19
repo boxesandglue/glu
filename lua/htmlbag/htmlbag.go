@@ -22,14 +22,14 @@ import (
 //
 // The third argument is either:
 //
-//   - a string: treated as base_dir for resolving relative CSS paths
+//   - a string: treated as base_dir for resolving relative CSS and image paths
 //     (e.g. <link rel="stylesheet" href="…">) inside the HTML payload;
 //
 //   - a table: an options dict.
 //
 // The options table recognizes these keys:
 //
-//	base_dir = "."          -- relative CSS path root
+//	base_dir = "."          -- relative CSS and image path root
 //	format   = "PDF/UA"     -- PDF conformance level
 //	lang     = "en-US"      -- BCP47, written to PDF /Lang
 //	title    = "Showcase"   -- PDF /Title (also XMP dc:title)

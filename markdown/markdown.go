@@ -185,6 +185,10 @@ type Options struct {
 	// OutputPath is the resolved PDF output path. If empty, falls back
 	// to <input>.pdf alongside the input file.
 	OutputPath string
+	// BaseDir is the directory that relative paths in the document
+	// (stylesheets, images, attachments, packages) refer to. If empty, it
+	// is the directory of the input file.
+	BaseDir string
 	// MaxPasses caps the auto-rerun loop used to converge the aux file
 	// (forward references like total page count). Values <1 are treated
 	// as 1 (single pass, no rerun).
@@ -233,6 +237,15 @@ func resolveOutput(input, opt string) string {
 		return opt + ".pdf"
 	}
 	return opt
+}
+
+// documentDir is the absolute path of the directory the relative paths of the
+// document refer to, the one of its file unless the caller names another.
+func documentDir(filename string, opts Options) (string, error) {
+	if opts.BaseDir != "" {
+		return filepath.Abs(opts.BaseDir)
+	}
+	return filepath.Abs(filepath.Dir(filename))
 }
 
 // auxPathFor returns the aux JSON path derived from the PDF output path.
@@ -309,7 +322,7 @@ func ProcessFile(filename string, opts Options) error {
 	// Debug shortcuts (single pass, no PDF). Both still need a live
 	// Lua state because {lua} blocks must run before the body is
 	// emitted to stdout.
-	sourceDir, err := filepath.Abs(filepath.Dir(filename))
+	sourceDir, err := documentDir(filename, opts)
 	if err != nil {
 		return fmt.Errorf("%w: resolving source dir: %s", errkind.IO, err.Error())
 	}
@@ -641,7 +654,7 @@ func ProcessHTMLFile(filename string, opts Options) error {
 	htmlStr := string(data)
 	outputFilename := resolveOutput(filename, opts.OutputPath)
 	auxPath := auxPathFor(outputFilename)
-	baseDir, err := filepath.Abs(filepath.Dir(filename))
+	baseDir, err := documentDir(filename, opts)
 	if err != nil {
 		return fmt.Errorf("%w: resolving base dir: %s", errkind.IO, err.Error())
 	}
@@ -822,7 +835,7 @@ func extractHTMLLang(htmlStr string) string {
 }
 
 // ProcessHTMLString takes an HTML payload (already in memory), the
-// directory to resolve relative CSS @import / <link> paths against,
+// directory to resolve relative CSS @import / <link> and image paths against,
 // and an output PDF filename, and runs the same pipeline as
 // ProcessHTMLFile but using the caller-supplied Lua state. Single-
 // pass — embedders that need aux convergence drive the loop
@@ -948,6 +961,7 @@ func renderHTMLToPDF(l *lua.State, htmlStr, baseDir, outputFilename, auxPath str
 	if err != nil {
 		return false, "", fmt.Errorf("%w: creating CSS builder: %s", errkind.Typeset, err.Error())
 	}
+	cb.ImageDir = baseDir
 	applyTraces(fe, cb, append(splitExtensionNames(opts.Trace), fm.Trace...))
 	// PDF bookmarks are emitted automatically by htmlbag. In Markdown mode
 	// markdownOutlineCSS maps the heading levels with -bag-bookmark (h1 and

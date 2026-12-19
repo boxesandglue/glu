@@ -386,6 +386,11 @@ func dothings() error {
 	var temp tempFiles
 	defer temp.remove()
 
+	// baseDir is the directory of the document when that is not the one of
+	// mainfile: what comes from stdin has none, so its stylesheets and images
+	// are looked up in the working directory, not next to the temp file.
+	baseDir := ""
+
 	// Stdin input: `-` reads from os.Stdin and writes to a temp file
 	// so the rest of the pipeline (extension dispatch, companion lua
 	// lookup, aux file placement) keeps working. Companion .lua won't
@@ -409,6 +414,7 @@ func dothings() error {
 			return err
 		}
 		temp.add(tmpFile)
+		baseDir = "."
 		mainfile = tmpFile
 	}
 
@@ -544,6 +550,7 @@ func dothings() error {
 				DebugMarkdown:   debugMarkdown,
 				DebugHTML:       debugHTML,
 				OutputPath:      resolvedOutput,
+				BaseDir:         baseDir,
 				MaxPasses:       maxPasses,
 				SetupLua:        setupLua,
 				ScriptArgs:      scriptArgs,
@@ -561,6 +568,7 @@ func dothings() error {
 			opts := markdown.Options{
 				CSSFile:         cssFile,
 				OutputPath:      resolvedOutput,
+				BaseDir:         baseDir,
 				MaxPasses:       maxPasses,
 				SetupLua:        setupLua,
 				ScriptArgs:      scriptArgs,
