@@ -29,6 +29,15 @@ forwarded — see *MULTI-CALL BINARY*.
 	*-o /tmp/out.pdf* puts the log at */tmp/out.log* and the aux file
 	at */tmp/out-aux.json*). Defaults to _<input>.pdf_ next to the input.
 
+	*-* writes the PDF to stdout. Log messages and the output of
+	*print()* in Lua then go to stderr, and there is no log file unless
+	*--log-file* names one. The PDF and the aux file are kept in a
+	temporary directory during the run, which is removed before the PDF
+	is written, so *\_aux* starts empty every time. If the run fails,
+	nothing is written, except with exit code 6, where the PDF of the
+	last pass is. Incompatible with *--watch*, *--markdown*, *--html* and
+	Lua input. For a file of that name, use *./-.pdf*.
+
 *--max-passes* _N_
 	Maximum aux convergence passes (default *3*). Set to *1* to disable
 	auto-rerun. Oscillating aux content aborts with exit code 6 even if
@@ -112,7 +121,7 @@ forwarded — see *MULTI-CALL BINARY*.
 	saves collapse into a single rebuild. Errors during a rebuild
 	are logged but never exit the loop. *Ctrl-C* exits.
 	Incompatible with stdin input and with *--markdown* / *--html*
-	debug modes.
+	debug modes, and with *-o -*.
 
 *--as* _NAME_
 	Override the multi-call name that is otherwise derived from the

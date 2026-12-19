@@ -29,6 +29,10 @@ EXAMPLES
   cat story.md | glu --input-format md -o out.pdf -
       Read Markdown from stdin.
 
+  glu --input-format html -o - - < page.html > out.pdf
+      Write the PDF to stdout. Log messages go to stderr, and no log or
+      aux file is left behind. Not for --watch or a Lua script.
+
   glu --log-format json --log-file /var/log/glu.log story.md
       Write structured JSON logs for CI consumption.
 

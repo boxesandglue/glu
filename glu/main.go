@@ -204,7 +204,7 @@ func dothings() error {
 	op.On("--loglevel LVL", "Set the log level (debug, info, warn, error)", &loglevel)
 	op.On("-q", "--quiet", "Suppress output on console", &quiet)
 	op.On("-v", "--version", "Print version and exit", &showVersion)
-	op.On("-o", "--output FILE", "Write PDF to FILE (default: <input>.pdf)", &outputPath)
+	op.On("-o", "--output FILE", "Write PDF to FILE (default: <input>.pdf; '-' writes to stdout)", &outputPath)
 	op.On("--max-passes N", "Maximum auto-rerun passes for aux convergence (default: 3)", &maxPassesStr)
 	op.On("--safe", "Run Lua in a sandbox (no io/os/debug, no file loaders)", &safe)
 	op.On("--log-file FILE", "Write log to FILE (default: <output>.log; '-' disables)", &logFile)
@@ -368,6 +368,24 @@ func dothings() error {
 		return fmt.Errorf("%w: --watch is incompatible with --markdown / --html debug modes", errkind.Usage)
 	}
 
+	// -o - writes the PDF to stdout. Only glu's own PDF can go there: a
+	// Lua script names its output file itself, and the debug modes print
+	// something else to stdout.
+	toStdout := outputPath == "-"
+	if toStdout {
+		switch {
+		case watchMode:
+			return fmt.Errorf("%w: --watch is incompatible with -o -", errkind.Usage)
+		case debugMarkdown || debugHTML:
+			return fmt.Errorf("%w: --markdown / --html debug modes are incompatible with -o -", errkind.Usage)
+		case filepath.Ext(mainfile) == ".lua" || mainfile == "-" && inputFormat == "lua":
+			return fmt.Errorf("%w: -o - is incompatible with Lua input, the script writes the PDF itself", errkind.Usage)
+		}
+	}
+
+	var temp tempFiles
+	defer temp.remove()
+
 	// Stdin input: `-` reads from os.Stdin and writes to a temp file
 	// so the rest of the pipeline (extension dispatch, companion lua
 	// lookup, aux file placement) keeps working. Companion .lua won't
@@ -390,7 +408,7 @@ func dothings() error {
 		if err != nil {
 			return err
 		}
-		defer os.Remove(tmpFile)
+		temp.add(tmpFile)
 		mainfile = tmpFile
 	}
 
@@ -399,14 +417,32 @@ func dothings() error {
 	// place the log file). For .md / .html the resolved path is passed
 	// through to the markdown package.
 	resolvedOutput := outputPathFor(mainfile, outputPath)
+	manifestOutput := resolvedOutput
+
+	// For stdout, the PDF and the aux file of the passes go to a temporary
+	// directory, and the PDF is copied once the run is through. Until then
+	// everything else that writes to stdout, such as the console log and
+	// print() in Lua, goes to stderr, or it would end up in the PDF.
+	stdout := os.Stdout
+	if toStdout {
+		dir, err := os.MkdirTemp("", "glu-stdout-*")
+		if err != nil {
+			return fmt.Errorf("%w: creating temp directory: %s", errkind.IO, err.Error())
+		}
+		temp.add(dir)
+		resolvedOutput = filepath.Join(dir, "out.pdf")
+		manifestOutput = "-"
+		os.Stdout = os.Stderr
+		defer func() { os.Stdout = stdout }()
+	}
 
 	// Resolve log path: explicit --log-file wins; "-" disables the
 	// log file entirely. Otherwise the log sits next to the PDF.
-	// The debug dump modes (--markdown / --html) produce no PDF, so
-	// they skip the default log file too; an explicit --log-file FILE
-	// is still honoured.
+	// The debug dump modes (--markdown / --html) and -o - leave no PDF
+	// file, so they skip the default log file too; an explicit
+	// --log-file FILE is still honoured.
 	debugDump := debugMarkdown || debugHTML
-	noLogFile := logFile == "-" || (logFile == "" && debugDump)
+	noLogFile := logFile == "-" || (logFile == "" && (debugDump || toStdout))
 	logfilename := logFile
 	if logfilename == "" {
 		logfilename = logPathFor(resolvedOutput)
@@ -543,7 +579,7 @@ func dothings() error {
 		}
 
 		if manifestPath != "" {
-			if err := writeManifest(manifestPath, originalInput, resolvedOutput, time.Since(buildStart), result); err != nil {
+			if err := writeManifest(manifestPath, originalInput, manifestOutput, time.Since(buildStart), result); err != nil {
 				return err
 			}
 			logger.Info("Manifest written", "file", manifestPath)
@@ -566,8 +602,23 @@ func dothings() error {
 		return nil
 	}
 
-	if err := build(); err != nil {
-		return err
+	buildErr := build()
+	// When the aux data does not converge, the PDF of the last pass is kept
+	// in a file as well.
+	if toStdout && (buildErr == nil || errors.Is(buildErr, errkind.AuxNotConverged)) {
+		pdfData, err := os.ReadFile(resolvedOutput)
+		if err != nil {
+			return fmt.Errorf("%w: reading PDF: %s", errkind.IO, err.Error())
+		}
+		// Before the write: a reader that closes the pipe early ends the
+		// process with SIGPIPE, without the deferred calls.
+		temp.remove()
+		if _, err := stdout.Write(pdfData); err != nil {
+			return fmt.Errorf("%w: writing PDF to stdout: %s", errkind.IO, err.Error())
+		}
+	}
+	if buildErr != nil {
+		return buildErr
 	}
 
 	elapsed := time.Since(now)
