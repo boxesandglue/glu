@@ -3,11 +3,11 @@ module github.com/boxesandglue/glu
 go 1.25.0
 
 require (
-	github.com/boxesandglue/baseline-pdf v1.1.38
-	github.com/boxesandglue/boxesandglue v0.2.111
+	github.com/boxesandglue/baseline-pdf v1.1.39
+	github.com/boxesandglue/boxesandglue v0.2.112
 	github.com/boxesandglue/hobby v0.0.7
-	github.com/boxesandglue/htmlbag v0.0.113
-	github.com/boxesandglue/svgreader v0.0.10
+	github.com/boxesandglue/htmlbag v0.0.114
+	github.com/boxesandglue/svgreader v0.0.11
 	github.com/boxesandglue/textshape v0.0.23
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/mdigger/goldmark-attributes v0.0.0-20250724115859-bd3108091530
