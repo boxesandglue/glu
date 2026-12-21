@@ -2,16 +2,31 @@ package markdown
 
 // defaultCSS is the base stylesheet shared by the Markdown and HTML
 // modes (loaded in renderHTMLToPDF, beneath front-matter css, --css
-// and the document's own <style>/<link>).
+// and the document's own <style>/<link>). It sits on top of htmlbag's
+// browser-like defaults (htmlbag.CSSdefaults) and repeats nothing that
+// is already set there, such as bold headings, italic em or the
+// monospace font of code.
+//
+// Every size follows the font size of the text: font sizes are in em
+// of the parent, spacing in em of the element itself (which is what an
+// em in a margin means in CSS). A document or package that sets
+// body { font-size: 12pt } or html { font-size: 12pt } scales headings,
+// code and spacing with it. Only the page margins and hairlines stay
+// absolute.
 const defaultCSS = `
 @page {
 	size: a4;
 	margin: 2cm;
 }
 
-body {
-	font-family: serif;
+/* The base size goes on the root and is inherited, so that rem and the
+   relative sizes below follow it whether a document changes html or
+   body. */
+html {
 	font-size: 10pt;
+}
+
+body {
 	line-height: 1.4;
 }
 
@@ -25,113 +40,97 @@ caption, figcaption {
 	unicode-bidi: plaintext;
 }
 
-h1 {
-	font-size: 24pt;
-	margin-top: 18pt;
-	margin-bottom: 12pt;
-	font-weight: bold;
-}
+/* Sizes and spacing as factors of the 10pt text: h1 is 24pt with 18pt
+   above and 12pt below. The margins are in em of the heading itself. */
+h1 { font-size: 2.4em; margin: .75em 0 .5em; }
+h2 { font-size: 1.8em; margin: .8em 0 .55em; }
+h3 { font-size: 1.4em; margin: .85em 0 .55em; }
+h4 { font-size: 1.2em; margin: .85em 0 .5em; }
+h5 { font-size: 1em; margin: .8em 0 .4em; }
+h6 { font-size: 1em; margin: .8em 0 .4em; font-style: italic; }
 
-h2 {
-	font-size: 18pt;
-	margin-top: 14pt;
-	margin-bottom: 10pt;
-	font-weight: bold;
-}
-
-h3 {
-	font-size: 14pt;
-	margin-top: 12pt;
-	margin-bottom: 8pt;
-	font-weight: bold;
-}
-
-h4 {
-	font-size: 12pt;
-	margin-top: 10pt;
-	margin-bottom: 6pt;
-	font-weight: bold;
-}
-
-h5 {
-	font-size: 10pt;
-	margin-top: 8pt;
-	margin-bottom: 4pt;
-	font-weight: bold;
-}
-
-h6 {
-	font-size: 10pt;
-	margin-top: 6pt;
-	margin-bottom: 4pt;
-	font-weight: bold;
-	font-style: italic;
-}
-
+/* A heading of several lines is set tighter than the text, it is not
+   hyphenated and stays with what follows. */
 h1, h2, h3, h4, h5, h6 {
+	line-height: 1.2;
+	hyphens: manual;
 	break-after: avoid;
 }
 
 p {
-	margin-top: 6pt;
-	margin-bottom: 6pt;
+	margin: .6em 0;
 }
 
+/* Set off by the indent only: in italics an emphasis inside the quote
+   would not show. */
 blockquote {
-	margin-left: 20pt;
-	margin-right: 20pt;
-	margin-top: 6pt;
-	margin-bottom: 6pt;
-	font-style: italic;
+	margin: .6em 2em;
+}
+
+/* Code is set a little smaller than the text around it, also in a
+   heading. In a block the size goes on pre, so pre code must not
+   reduce it a second time. :where() keeps that rule at the specificity
+   of a plain code selector, so a document's code { font-size: … }
+   still reaches code blocks. */
+code {
+	font-size: .9em;
 }
 
 pre {
-	font-family: monospace;
-	font-size: 9pt;
-	margin-top: 6pt;
-	margin-bottom: 6pt;
-	padding: 6pt;
+	font-size: .9em;
+	margin: .6em 0;
+	padding: .6em;
 	background-color: #f5f5f5;
 }
 
-code {
-	font-family: monospace;
-	font-size: 9pt;
+:where(pre) code {
+	font-size: 1em;
 }
 
 table {
-	margin-top: 8pt;
-	margin-bottom: 8pt;
+	margin: .8em 0;
 	border-collapse: collapse;
 }
 
 /* No rules, as in a browser: a document or package draws the lines it
-   wants and does not have to take away a default one first. */
-th {
-	font-weight: bold;
-	padding: 2pt 6pt;
+   wants and does not have to take away a default one first. Header
+   cells start at the same edge as the cells below them; a Markdown
+   column alignment (:---:) still overrides this. */
+th, td {
+	padding: .2em .6em;
 	line-height: 1.2;
 }
 
-td {
-	padding: 2pt 6pt;
-	line-height: 1.2;
+th {
+	text-align: start;
 }
 
 ul, ol {
-	margin-top: 4pt;
-	margin-bottom: 4pt;
-	padding-left: 20pt;
+	margin: .4em 0;
+	padding-left: 2em;
 }
 
 li {
-	margin-top: 2pt;
-	margin-bottom: 2pt;
+	margin: .2em 0;
+}
+
+/* Definition lists (on by default in Markdown) are spaced like
+   paragraphs, the term is bold and the definition indented below it. */
+dl {
+	margin: .6em 0;
+}
+
+dt {
+	font-weight: bold;
+}
+
+dd {
+	margin: 0 0 .3em;
+	padding-left: 2em;
 }
 
 hr {
-	margin-top: 12pt;
-	margin-bottom: 12pt;
+	margin: 1.2em 0;
 	border-top: 0.5pt solid #999999;
 }
 
@@ -151,14 +150,6 @@ div.footnotes {
    column, as in a browser with the usual img { max-width: 100% }. */
 img {
 	max-width: 100%;
-}
-
-strong, b {
-	font-weight: bold;
-}
-
-em, i {
-	font-style: italic;
 }
 `
 
