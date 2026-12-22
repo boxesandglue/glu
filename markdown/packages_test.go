@@ -17,10 +17,10 @@ import (
 func TestResolvePackages(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"doc/offer/offer.css":   "",
-		"lib/offer/offer.css":   "",
-		"lib/letter/letter.lua": "",
-		"lib/fonts/fonts.css":   "",
+		"doc/packages/offer/offer.css":   "",
+		"lib/packages/offer/offer.css":   "",
+		"lib/packages/letter/letter.lua": "",
+		"lib/packages/fonts/fonts.css":   "",
 	})
 	doc := filepath.Join(root, "doc")
 	lib := filepath.Join(root, "lib")
@@ -33,7 +33,7 @@ func TestResolvePackages(t *testing.T) {
 	for _, pkg := range pkgs {
 		got = append(got, pkg.Dir)
 	}
-	want := []string{filepath.Join(lib, "letter"), filepath.Join(doc, "offer"), filepath.Join(lib, "fonts")}
+	want := []string{filepath.Join(lib, "packages", "letter"), filepath.Join(doc, "packages", "offer"), filepath.Join(lib, "packages", "fonts")}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("ResolvePackages dirs = %q; want %q (order kept, duplicate dropped, document first)", got, want)
 	}
@@ -56,17 +56,99 @@ func TestResolvePackages(t *testing.T) {
 func TestResolvePackagesCase(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"lib/offer/offer.css":   "",
-		"lib/letter/Letter.lua": "",
+		"lib/packages/offer/offer.css":   "",
+		"lib/packages/letter/Letter.lua": "",
 	})
 	lib := filepath.Join(root, "lib")
 
 	_, err := ResolvePackages([]string{"offer", "Offer"}, root, []string{lib})
-	if !errors.Is(err, errkind.IO) || !strings.Contains(err.Error(), "package Offer not found") || !strings.Contains(err.Error(), filepath.Join(lib, "offer")) {
+	if !errors.Is(err, errkind.IO) || !strings.Contains(err.Error(), "package Offer not found") || !strings.Contains(err.Error(), filepath.Join(lib, "packages", "offer")) {
 		t.Errorf("want an IO error for Offer that points to offer/, got %v", err)
 	}
 	if _, err := ResolvePackages([]string{"letter"}, root, []string{lib}); !errors.Is(err, errkind.IO) {
 		t.Errorf("letter/Letter.lua is no package letter, got %v", err)
+	}
+}
+
+// Bundles are search path entries in miniature: bundles/<name>/ with
+// packages/ of their own. The entry's packages/ comes first and hides
+// a bundle's package, and two bundles of one entry must not both have
+// a package.
+func TestResolvePackagesBundles(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"lib/packages/override/override.css":                "",
+		"lib/bundles/koma/packages/scrbrief/scrbrief.lua":   "",
+		"lib/bundles/koma/packages/override/override.css":   "",
+		"lib/bundles/koma/packages/shared/shared.css":       "",
+		"lib/bundles/other/packages/shared/shared.css":      "",
+		"lib/bundles/other/templates/x/x.md":                "",
+		"lib2/bundles/later/packages/scrbrief/scrbrief.css": "",
+	})
+	lib := filepath.Join(root, "lib")
+	path := []string{lib, filepath.Join(root, "lib2")}
+
+	pkgs, err := ResolvePackages([]string{"scrbrief", "override"}, root, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkgs[0].Bundle != "koma" || pkgs[0].Dir != filepath.Join(lib, "bundles", "koma", "packages", "scrbrief") {
+		t.Errorf("scrbrief = %+v; want the one of bundle koma", pkgs[0])
+	}
+	if pkgs[1].Bundle != "" || pkgs[1].Dir != filepath.Join(lib, "packages", "override") {
+		t.Errorf("override = %+v; want the one of the entry's packages/", pkgs[1])
+	}
+
+	_, err = ResolvePackages([]string{"shared"}, root, path)
+	if !errors.Is(err, errkind.IO) || !strings.Contains(err.Error(), "more than one bundle") ||
+		!strings.Contains(err.Error(), filepath.Join(lib, "bundles", "koma", "packages", "shared")) ||
+		!strings.Contains(err.Error(), filepath.Join(lib, "bundles", "other", "packages", "shared")) {
+		t.Errorf("want an IO error naming both bundles, got %v", err)
+	}
+
+	_, err = ResolvePackages([]string{"missing"}, root, path)
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(lib, "bundles", "koma", "packages")) {
+		t.Errorf("not-found error does not list the bundles: %v", err)
+	}
+}
+
+// require() in a package finds the package's own modules first and
+// runs them in the package's environment (glu#15): modules of the same
+// name in two packages stay apart, a module may share its name with a
+// package, a.b maps to a/b.lua, and the document does not see the
+// modules.
+func TestPackageModules(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"lib/packages/a/a.lua": `local util = require("util")
+local b = require("b")
+local header = require("parts.header")
+assert(util == require("util"), "module loaded twice")
+return { who = util.name, b = b.name, header = header.text, set = module_global }
+`,
+		"lib/packages/a/util.lua":         `module_global = "set by a/util.lua" return { name = "a" }`,
+		"lib/packages/a/b.lua":            `return { name = "module b of package a" }`,
+		"lib/packages/a/parts/header.lua": `local name, file = ... return { text = name .. " " .. file:match("parts.header.lua$") }`,
+		"lib/packages/b/b.lua":            `return { name = "package b", who = require("util").name }`,
+		"lib/packages/b/util.lua":         `return { name = "b" }`,
+		"lib/packages/c/c.lua":            `require("nothere")`,
+		"doc/doc.md":                      "---\nuse: b, a\n---\n\nx\n",
+		"doc/doc.lua": `assert(a.who == "a" and b.who == "b", "util: " .. tostring(a.who) .. ", " .. tostring(b.who))
+assert(a.b == "module b of package a", "module b: " .. tostring(a.b))
+assert(require("b").name == "package b")
+assert(a.header == "parts.header parts/header.lua", "header: " .. tostring(a.header))
+assert(a.set == "set by a/util.lua" and module_global == nil, "module global")
+assert(not pcall(require, "util"), "the document reaches a package module")
+`,
+	})
+	if _, err := renderDoc(t, root, "doc.md", Options{}); err != nil {
+		t.Fatal(err)
+	}
+
+	writeFiles(t, root, map[string]string{"doc/doc.md": "---\nuse: c\n---\n\nx\n", "doc/doc.lua": ""})
+	_, err := renderDoc(t, root, "doc.md", Options{})
+	if err == nil || !strings.Contains(err.Error(), "module 'nothere' not found") || !strings.Contains(err.Error(), "no module nothere in package c") {
+		t.Errorf("want a not-found error naming the package, got %v", err)
 	}
 }
 
@@ -105,9 +187,9 @@ func renderDocSetup(t *testing.T, root, name string, opts Options, setup func(*l
 // in /MediaBox.
 func TestPackageCSSOrder(t *testing.T) {
 	pkgCSS := map[string]string{
-		"lib/offer/offer.css": "@import \"size.css\";\n",
-		"lib/offer/size.css":  "@page { size: 100pt 200pt; margin: 10pt; }\n",
-		"doc/own.css":         "@page { size: 150pt 250pt; margin: 10pt; }\n",
+		"lib/packages/offer/offer.css": "@import \"size.css\";\n",
+		"lib/packages/offer/size.css":  "@page { size: 100pt 200pt; margin: 10pt; }\n",
+		"doc/own.css":                  "@page { size: 150pt 250pt; margin: 10pt; }\n",
 	}
 	for _, tc := range []struct{ name, doc, want string }{
 		{"package alone", "---\nuse: offer\n---\n\nx\n", "/MediaBox [0 0 100 200]"},
@@ -133,8 +215,8 @@ func TestPackageCSSOrder(t *testing.T) {
 func TestPackageFromUseOption(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"lib/offer/offer.css": "@page { size: 100pt 200pt; margin: 10pt; }\n",
-		"doc/doc.html":        "<!DOCTYPE html><html><body><p>x</p></body></html>",
+		"lib/packages/offer/offer.css": "@page { size: 100pt 200pt; margin: 10pt; }\n",
+		"doc/doc.html":                 "<!DOCTYPE html><html><body><p>x</p></body></html>",
 	})
 	pdf, err := renderDoc(t, root, "doc.html", Options{Use: "offer"})
 	if err != nil {
@@ -152,15 +234,15 @@ func TestPackageFromUseOption(t *testing.T) {
 // file: a failing assert fails the render.
 func TestPackageLua(t *testing.T) {
 	root := t.TempDir()
-	dir := filepath.Join(root, "lib", "offer")
+	dir := filepath.Join(root, "lib", "packages", "offer")
 	writeFiles(t, root, map[string]string{
-		"lib/offer/offer.lua": `local name, dir = ...
+		"lib/packages/offer/offer.lua": `local name, dir = ...
 local helper = require("helper")
 return { name = name, dir = dir, greet = helper.greet, customer = _frontmatter.offer.customer }
 `,
-		"lib/offer/helper.lua": `return { greet = function(n) return "Offer for " .. n end }`,
-		"lib/plain/plain.lua":  `local x = 1`,
-		"doc/doc.md":           "---\nuse: offer, plain\noffer:\n  customer: ACME\n---\n\n{= offer.greet(\"Inline\") =}\n",
+		"lib/packages/offer/helper.lua": `return { greet = function(n) return "Offer for " .. n end }`,
+		"lib/packages/plain/plain.lua":  `local x = 1`,
+		"doc/doc.md":                    "---\nuse: offer, plain\noffer:\n  customer: ACME\n---\n\n{= offer.greet(\"Inline\") =}\n",
 		"doc/doc.lua": `assert(offer, "package global missing in the companion file")
 assert(offer == require("offer"), "global and require differ")
 assert(offer.name == "offer", "name: " .. tostring(offer.name))
@@ -181,7 +263,7 @@ assert(plain == true and require("plain") == true, "package without result")
 func TestPackageLuaIsolated(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"lib/a/a.lua": `local M = {}
+		"lib/packages/a/a.lua": `local M = {}
 function M.hello() return "a" end
 hello = M.hello
 function helper() return "a helper" end
@@ -189,7 +271,7 @@ M.helper = function() return helper() end
 M.late = function() return doc_value end
 return M
 `,
-		"lib/b/b.lua": `local M = {}
+		"lib/packages/b/b.lua": `local M = {}
 hello = M.hello -- left over, nil
 return M
 `,
@@ -220,7 +302,7 @@ func TestPackageLuaName(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeFiles(t, root, map[string]string{
-				"lib/" + tc.name + "/" + tc.name + ".lua": `return {}`,
+				"lib/packages/" + tc.name + "/" + tc.name + ".lua": `return {}`,
 				"doc/doc.md": "---\nuse: " + tc.name + "\n---\n\nx\n",
 			})
 			_, err := renderDocSetup(t, root, "doc.md", Options{}, func(l *lua.State) {
@@ -239,8 +321,8 @@ func TestPackageLuaName(t *testing.T) {
 
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"lib/my-styles/my-styles.css": "@page { size: 100pt 200pt; margin: 10pt; }\n",
-		"doc/doc.md":                  "---\nuse: my-styles\n---\n\nx\n",
+		"lib/packages/my-styles/my-styles.css": "@page { size: 100pt 200pt; margin: 10pt; }\n",
+		"doc/doc.md":                           "---\nuse: my-styles\n---\n\nx\n",
 	})
 	if _, err := renderDoc(t, root, "doc.md", Options{}); err != nil {
 		t.Errorf("stylesheet-only package with a dash: %v", err)
@@ -255,8 +337,8 @@ func luaQuote(s string) string {
 func TestPackageLuaError(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"lib/offer/offer.lua": `error("broken package")`,
-		"doc/doc.md":          "---\nuse: offer\n---\n\nx\n",
+		"lib/packages/offer/offer.lua": `error("broken package")`,
+		"doc/doc.md":                   "---\nuse: offer\n---\n\nx\n",
 	})
 	_, err := renderDoc(t, root, "doc.md", Options{})
 	if !errors.Is(err, errkind.Lua) || !strings.Contains(err.Error(), "package offer") || !strings.Contains(err.Error(), "broken package") {

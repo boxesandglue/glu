@@ -162,7 +162,8 @@ forwarded — see *MULTI-CALL BINARY*.
 	output).
 
 	Your own templates live in *GLUPATH*: a directory
-	_name_/_template_/ in one of its entries is the template _name_.
+	_templates_/_name_/ in one of its entries or in one of their
+	bundles (see *PACKAGES*) is the template _name_.
 	The search path comes first, so it can override a built-in
 	template. Files ending in _.tmpl_ run through Go text/template and
 	lose the suffix; *{{ date "de" }}* inserts the current date as
@@ -296,13 +297,21 @@ companion script (the temp filename never matches).
 
 # PACKAGES
 
-A package bundles styling and Lua for reuse across documents, like a
-LaTeX package. It is a directory _<name>/_ holding _<name>.css_,
-_<name>.lua_ or both, plus whatever those files refer to. *use: offer*
-(or *--use offer*) looks for _offer/_ next to the document, then in
-each *GLUPATH* directory in order; the first match wins, so a local
-copy overrides a shared one. An unknown package is an IO error that
-names every directory searched.
+A package combines styling and Lua for reuse across documents, like a
+LaTeX package. It is a directory _packages/<name>/_ holding
+_<name>.css_, _<name>.lua_ or both, plus whatever those files refer
+to. *use: offer* (or *--use offer*) looks for _packages/offer/_ next to
+the document, then in each *GLUPATH* directory in order; the first
+match wins, so a local copy overrides a shared one. An unknown package
+is an IO error that names every directory searched.
+
+A *GLUPATH* directory holds _packages/_, _templates/_ (for *glu init*)
+and _bundles/_. A bundle _bundles/<name>/_ has _packages/_ and
+_templates/_ of its own and ships what belongs together, like
+KOMA-Script: a letter package with templates for offers and invoices.
+Bundles are searched after the directory's own _packages/_ and
+_templates/_; two bundles of one directory with the same package or
+template are an IO error naming both.
 
 The stylesheet loads after glu's default CSS and before everything of
 the document (*papersize*, *css:*, the document's own styles), so the
@@ -311,9 +320,9 @@ and *url()* inside it resolve next to the stylesheet.
 
 The Lua file runs before the companion script, like a module that
 *require()* loads: it receives the package name and directory as
-*...*, can *require()* modules from its own directory, and its return
-value becomes the global *offer* and *package.loaded["offer"]*, so the
-document reaches it as *{= offer.title() =}* or *require("offer")*.
+*...*, and its return value becomes the global *offer* and
+*package.loaded["offer"]*, so the document reaches it as
+*{= offer.title() =}* or *require("offer")*.
 The file runs with an environment of its own: globals assigned without
 *local* stay inside the package, the return value is all it exports.
 A document that wants short names sets them itself, for example
@@ -322,12 +331,17 @@ with a Lua file must be a Lua identifier and must not be a global or a
 module that exists already (*string*, *os*, *hobby*); either is a
 usage error. Package names are case-sensitive on every system.
 
-Options go in the front matter under the package name and are read
-from *\_frontmatter.offer*. Give modules of a package distinct names
-(_offer_util.lua_, not _util.lua_): every loaded package puts its
-directory on *package.path*.
+*require()* in a package finds the package's own modules first: _a.b_
+is _a/b.lua_ or _a/b/init.lua_ in the package directory. They run in
+the package's environment, also under *--safe*, and neither other
+packages nor the document see them, so two packages can both have a
+_util.lua_. Every other name goes to the global *require()*.
 
-*glu doctor* lists the packages it finds in *GLUPATH*.
+Options go in the front matter under the package name and are read
+from *\_frontmatter.offer*.
+
+*glu doctor* lists the packages, templates and bundles it finds in
+*GLUPATH*.
 
 # AUX FILE AND AUTO-RERUN
 
@@ -410,8 +424,17 @@ elevated rights; a wrapper script passing *--as* does the job.
 _<input>.lua_
 	Companion Lua script auto-loaded for Markdown/HTML inputs.
 
-_<name>/<name>.css_, _<name>/<name>.lua_
-	A package, next to the document or in a *GLUPATH* directory.
+_packages/<name>/<name>.css_, _packages/<name>/<name>.lua_
+	A package, next to the document, in a *GLUPATH* directory or in
+	one of its bundles.
+
+_templates/<name>/_
+	A template for *glu init*, in a *GLUPATH* directory or one of its
+	bundles.
+
+_bundles/<name>/_
+	A bundle in a *GLUPATH* directory, with _packages/_ and
+	_templates/_ of its own.
 
 _<output>-aux.json_
 	Persisted aux/_toc state for forward-reference convergence.
@@ -429,7 +452,8 @@ _<output>.log_
 	front of *package.path* (_dir/?.lua_ and _dir/?/init.lua_), so
 	*require()* finds modules there. Relative entries resolve against
 	the working directory at startup. *glu init* looks there for
-	templates (_name_/_template_/) before its built-in ones.
+	templates (_templates_/_name_/, also in bundles) before its
+	built-in ones.
 
 *LUA_PATH*
 	The standard Lua module path; it stays behind the *GLUPATH*

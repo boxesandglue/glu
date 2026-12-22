@@ -70,11 +70,11 @@ func TestInitSearchPathTemplate(t *testing.T) {
 	fixClock(t, 2026, time.March, 4)
 	gp := t.TempDir()
 	writeFiles(t, gp, map[string]string{
-		"angebot/template/angebot.md.tmpl": "---\ntitle: Angebot\ndatum: {{ date \"de\" }}\n---\n",
-		"angebot/template/notes.lua":       "local t = {{1, 2}}\n",
-		"angebot/template/.DS_Store":       "",
+		"templates/angebot/angebot.md.tmpl": "---\ntitle: Angebot\ndatum: {{ date \"de\" }}\n---\n",
+		"templates/angebot/notes.lua":       "local t = {{1, 2}}\n",
+		"templates/angebot/.DS_Store":       "",
 		// The same name as a built-in template: the search path wins.
-		"report/template/index.md": "# My report\n",
+		"templates/report/index.md": "# My report\n",
 	})
 	dir := filepath.Join(t.TempDir(), "out")
 	if err := runInit([]string{"angebot", dir}, []string{gp}); err != nil {
@@ -104,12 +104,45 @@ func TestInitSearchPathTemplate(t *testing.T) {
 	}
 }
 
+// A bundle brings templates of its own; the entry's templates/ comes
+// first, and two bundles with the same template are an error.
+func TestInitBundleTemplate(t *testing.T) {
+	gp := t.TempDir()
+	writeFiles(t, gp, map[string]string{
+		"bundles/briefe/templates/rechnung/rechnung.md": "bundle",
+		"bundles/briefe/templates/notiz/notiz.md":       "bundle",
+		"templates/notiz/notiz.md":                      "entry",
+		"bundles/a/templates/twice/x.md":                "a",
+		"bundles/b/templates/twice/x.md":                "b",
+	})
+	for name, want := range map[string]string{"rechnung": "bundle", "notiz": "entry"} {
+		dir := filepath.Join(t.TempDir(), name)
+		if err := runInit([]string{name, dir}, []string{gp}); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, filepath.Join(dir, name+".md")); got != want {
+			t.Errorf("%s: got %q, want the one of the %s", name, got, want)
+		}
+	}
+	_, err := findTemplate("twice", []string{gp})
+	if !errors.Is(err, errkind.IO) || !strings.Contains(err.Error(), "more than one bundle") {
+		t.Errorf("want an IO error for a template in two bundles, got %v", err)
+	}
+	var out bytes.Buffer
+	if err := listTemplates(&out, []string{gp}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), filepath.Join(gp, "bundles", "briefe", "templates", "rechnung")) {
+		t.Errorf("list lacks the bundle template:\n%s", out.String())
+	}
+}
+
 // An existing file stops init before anything is written.
 func TestInitNoOverwrite(t *testing.T) {
 	gp := t.TempDir()
 	writeFiles(t, gp, map[string]string{
-		"letter/template/a.md":  "a",
-		"letter/template/b.css": "b",
+		"templates/letter/a.md":  "a",
+		"templates/letter/b.css": "b",
 	})
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"b.css": "mine"})
@@ -129,8 +162,8 @@ func TestInitNoOverwrite(t *testing.T) {
 func TestInitTemplateError(t *testing.T) {
 	gp := t.TempDir()
 	writeFiles(t, gp, map[string]string{
-		"x/template/a.md":      "a",
-		"x/template/b.md.tmpl": "{{ date \"klingon\" }}",
+		"templates/x/a.md":      "a",
+		"templates/x/b.md.tmpl": "{{ date \"klingon\" }}",
 	})
 	dir := filepath.Join(t.TempDir(), "out")
 	err := runInit([]string{"x", dir}, []string{gp})
@@ -170,7 +203,7 @@ func TestFormatDate(t *testing.T) {
 func TestInitList(t *testing.T) {
 	gp := t.TempDir()
 	writeFiles(t, gp, map[string]string{
-		"angebot/template/angebot.md.tmpl": "---\ntitle: Angebot\n---\n\nText\n",
+		"templates/angebot/angebot.md.tmpl": "---\ntitle: Angebot\n---\n\nText\n",
 	})
 	var out bytes.Buffer
 	if err := listTemplates(&out, []string{gp}); err != nil {
@@ -178,7 +211,7 @@ func TestInitList(t *testing.T) {
 	}
 	got := out.String()
 	for _, want := range []string{
-		"angebot      Angebot (" + filepath.Join(gp, "angebot", "template") + ")",
+		"angebot      Angebot (" + filepath.Join(gp, "templates", "angebot") + ")",
 		"  bare",
 		"Usage: glu init [TEMPLATE] [DIR]",
 	} {

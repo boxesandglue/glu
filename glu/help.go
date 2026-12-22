@@ -47,9 +47,9 @@ EXAMPLES
       b.css' inside the frontmatter won't pick up b.css until next
       restart. Ctrl-C exits.
 
-  GLUPATH=~/glu-packages glu offer.md
+  GLUPATH=~/glu glu offer.md
       Look up the css: file, attachments, use: packages and require()d
-      Lua modules next to offer.md first, then in ~/glu-packages.
+      Lua modules next to offer.md first, then in ~/glu.
       'glu doctor' lists the packages it finds there.
 
   glu init report mydoc
@@ -59,7 +59,7 @@ EXAMPLES
 
   glu init offer
       Copy your own template offer from $GLUPATH: a directory
-      offer/template/ there. Its files ending in .tmpl run through Go
+      templates/offer/ there or in one of its bundles. Its files ending in .tmpl run through Go
       text/template and lose the suffix; {{ date "de" }} inserts today
       as 3. Dezember 2026 ("en", "iso" or a Go layout such as
       "02.01.2006" also work). Other files are copied as they are.
@@ -74,8 +74,8 @@ FRONTMATTER (Markdown mode, YAML between '---' lines)
   title:           document /Title
   author:          document /Author
   css:             extra CSS file (next to the document, then $GLUPATH)
-  use:             packages: directories <name>/ with <name>.css and/or
-                   <name>.lua, next to the document or in $GLUPATH
+  use:             packages: directories packages/<name>/ with <name>.css
+                   and/or <name>.lua, next to the document or in $GLUPATH
   papersize:       e.g. 'a4', 'letter'
   format:          'PDF/UA' enables the accessibility pipeline
   lang:            BCP47 tag (drives /Lang and hyphenation defaults)

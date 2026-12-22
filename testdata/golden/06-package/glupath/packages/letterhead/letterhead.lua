@@ -1,7 +1,7 @@
 -- The letterhead package. glu passes the package name and directory,
 -- the options come from the front matter under the package name.
 local name, dir = ...
-local format = require("letterhead_format")
+local format = require("format")
 local options = _frontmatter[name] or {}
 
 return {

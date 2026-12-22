@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/boxesandglue/glu/internal/errkind"
+	"github.com/boxesandglue/glu/markdown"
 )
 
 //go:embed templates/*
@@ -33,7 +34,8 @@ const templateSuffix = ".tmpl"
 var initNow = time.Now
 
 // projectTemplate is a template that glu init can copy: one of the
-// search path, a directory <name>/template/, or one built into glu.
+// search path, a directory templates/<name>/ of a search path entry
+// or of one of its bundles, or one built into glu.
 type projectTemplate struct {
 	Name   string
 	FS     fs.FS  // the files of the template, rooted at the template
@@ -100,33 +102,49 @@ func validTemplateName(name string) bool {
 	return name != "" && name != "." && name != ".." && name != "list" && !strings.ContainsAny(name, `/\`)
 }
 
-// templateIn returns the template called name in the search path
-// directory dir: dir/name/template/ must be a directory.
-func templateIn(dir, name string) (projectTemplate, bool) {
-	root := filepath.Join(dir, name, "template")
-	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+// templateIn returns the template called name in root (a search path
+// entry or a bundle): root/templates/name/ must be a directory.
+func templateIn(root markdown.Root, name string) (projectTemplate, bool) {
+	dir := filepath.Join(root.Dir, markdown.TemplatesDir, name)
+	if !isDir(dir) {
 		return projectTemplate{}, false
 	}
-	return projectTemplate{Name: name, FS: os.DirFS(root), Origin: root}, true
+	return projectTemplate{Name: name, FS: os.DirFS(dir), Origin: dir}, true
 }
 
-// templatesIn returns the names of the templates directly below the
-// search path directory dir, sorted.
-func templatesIn(dir string) []string {
-	entries, err := os.ReadDir(dir)
+func isDir(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
+
+// templatesIn returns the names of the templates of root, the
+// directories below root/templates/, sorted.
+func templatesIn(root markdown.Root) []string {
+	entries, err := os.ReadDir(filepath.Join(root.Dir, markdown.TemplatesDir))
 	if err != nil {
 		return nil
 	}
 	var names []string
 	for _, e := range entries {
-		if !e.IsDir() || !validTemplateName(e.Name()) {
+		if !validTemplateName(e.Name()) {
 			continue
 		}
-		if _, ok := templateIn(dir, e.Name()); ok {
+		if _, ok := templateIn(root, e.Name()); ok {
 			names = append(names, e.Name())
 		}
 	}
 	return names
+}
+
+// templateInEntry looks name up in the search path entry: its own
+// templates/ first, then those of its bundles (markdown.FindInEntry).
+func templateInEntry(entry, name string) (projectTemplate, bool, error) {
+	root, ok, err := markdown.FindInEntry(entry, markdown.TemplatesDir, name, isDir)
+	if err != nil || !ok {
+		return projectTemplate{}, false, err
+	}
+	tpl, ok := templateIn(root, name)
+	return tpl, ok, nil
 }
 
 // builtinTemplate returns the built-in template called name.
@@ -160,11 +178,14 @@ func builtinTemplateNames() []string {
 // by name.
 func allTemplates(searchPath []string) []projectTemplate {
 	byName := map[string]projectTemplate{}
-	for _, dir := range searchPath {
-		for _, name := range templatesIn(dir) {
-			if _, seen := byName[name]; !seen {
-				tpl, _ := templateIn(dir, name)
-				byName[name] = tpl
+	for _, entry := range searchPath {
+		roots := append([]markdown.Root{{Dir: entry}}, markdown.Bundles(entry)...)
+		for _, root := range roots {
+			for _, name := range templatesIn(root) {
+				if _, seen := byName[name]; !seen {
+					tpl, _ := templateIn(root, name)
+					byName[name] = tpl
+				}
 			}
 		}
 	}
@@ -188,8 +209,12 @@ func findTemplate(name string, searchPath []string) (projectTemplate, error) {
 	if !validTemplateName(name) {
 		return projectTemplate{}, fmt.Errorf("%w: %q is not a template name", errkind.Usage, name)
 	}
-	for _, dir := range searchPath {
-		if tpl, ok := templateIn(dir, name); ok {
+	for _, entry := range searchPath {
+		tpl, ok, err := templateInEntry(entry, name)
+		if err != nil {
+			return projectTemplate{}, err
+		}
+		if ok {
 			return tpl, nil
 		}
 	}
@@ -219,7 +244,7 @@ func listTemplates(w io.Writer, searchPath []string) error {
 		fmt.Fprintln(w, line)
 	}
 	fmt.Fprintf(w, "\nUsage: glu init [TEMPLATE] [DIR]   (defaults: TEMPLATE=%s DIR=.)\n", defaultTemplate)
-	fmt.Fprintf(w, "Your own templates: <dir>/<name>/template/ in $GLUPATH, see 'glu --help'.\n")
+	fmt.Fprintf(w, "Your own templates: templates/<name>/ in $GLUPATH or its bundles, see 'glu --help'.\n")
 	return nil
 }
 

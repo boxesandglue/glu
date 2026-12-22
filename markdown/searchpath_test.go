@@ -181,27 +181,32 @@ func TestFrontmatterCSSNotFound(t *testing.T) {
 func TestListPackages(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"offer/offer.css":     "",
-		"offer/offer.lua":     "",
-		"offer/logo.pdf":      "",
-		"letter/letter.lua":   "",
-		"misc/other.css":      "", // no misc.css or misc.lua: not a package
-		"loose.css":           "", // a file, not a package directory
-		"broken/broken.css/x": "", // broken.css is a directory
+		"packages/offer/offer.css":     "",
+		"packages/offer/offer.lua":     "",
+		"packages/offer/logo.pdf":      "",
+		"packages/letter/letter.lua":   "",
+		"packages/misc/other.css":      "", // no misc.css or misc.lua: not a package
+		"packages/loose.css":           "", // a file, not a package directory
+		"packages/broken/broken.css/x": "", // broken.css is a directory
+		"stray/stray.css":              "", // outside packages/: not a package
 	})
-	pkgs := ListPackages(root)
+	pkgs := ListPackages(Root{Dir: root})
 	if len(pkgs) != 2 {
 		t.Fatalf("ListPackages = %+v; want letter and offer", pkgs)
 	}
+	dir := filepath.Join(root, "packages")
 	letter, offer := pkgs[0], pkgs[1]
-	if letter.Name != "letter" || letter.CSS != "" || letter.Lua != filepath.Join(root, "letter", "letter.lua") {
+	if letter.Name != "letter" || letter.CSS != "" || letter.Lua != filepath.Join(dir, "letter", "letter.lua") {
 		t.Errorf("letter = %+v", letter)
 	}
-	if offer.Name != "offer" || offer.Dir != filepath.Join(root, "offer") ||
-		offer.CSS != filepath.Join(root, "offer", "offer.css") || offer.Lua != filepath.Join(root, "offer", "offer.lua") {
+	if offer.Name != "offer" || offer.Dir != filepath.Join(dir, "offer") ||
+		offer.CSS != filepath.Join(dir, "offer", "offer.css") || offer.Lua != filepath.Join(dir, "offer", "offer.lua") {
 		t.Errorf("offer = %+v", offer)
 	}
-	if got := ListPackages(filepath.Join(root, "missing")); got != nil {
+	if got := ListPackages(Root{Dir: filepath.Join(root, "missing")}); got != nil {
 		t.Errorf("ListPackages of a missing directory = %+v; want nil", got)
+	}
+	if got := ListPackages(Root{Dir: root, Bundle: "koma"}); len(got) != 2 || got[0].Bundle != "koma" {
+		t.Errorf("ListPackages of a bundle does not set Bundle: %+v", got)
 	}
 }

@@ -14,14 +14,20 @@ import (
 
 // ResolvePackages finds the packages a document uses (the use:
 // front-matter key and the --use flag), in the order given, without
-// duplicates. Each name is looked up like a file: first next to the
-// document (baseDir), then in each directory of searchPath, so a local
-// package overrides one of the same name in the search path.
+// duplicates. Each name is looked up like a file: first in packages/
+// next to the document (baseDir), then in each directory of searchPath,
+// where packages/ comes before the bundles (FindInEntry). The first
+// match wins, so a local package overrides one of the same name in the
+// search path, and one of an entry's own packages/ a bundle's.
 //
 // A name must be a plain directory name; one with a path separator or
 // "." / ".." is a usage error. A package found nowhere is an IO error
-// that names every directory that was searched.
+// that names every directory that was searched, as is one found in two
+// bundles of the same search path entry.
 func ResolvePackages(names []string, baseDir string, searchPath []string) ([]Package, error) {
+	if baseDir == "" {
+		baseDir = "."
+	}
 	seen := make(map[string]bool, len(names))
 	var pkgs []Package
 	for _, name := range names {
@@ -32,39 +38,57 @@ func ResolvePackages(names []string, baseDir string, searchPath []string) ([]Pac
 		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 			return nil, fmt.Errorf("%w: use: %q is not a package name", errkind.Usage, name)
 		}
-		dirs := make([]string, 0, len(searchPath)+1)
-		dirs = append(dirs, baseDir)
-		dirs = append(dirs, searchPath...)
-		found := false
-		for _, dir := range dirs {
-			lookIn := dir
-			if lookIn == "" {
-				lookIn = "."
-			}
-			if pkg, ok := packageIn(lookIn, name); ok {
-				pkgs = append(pkgs, pkg)
-				slog.Debug("Package found", "name", name, "dir", pkg.Dir)
-				found = true
-				break
+		pkg, found, err := findPackage(name, baseDir, searchPath)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			pkgs = append(pkgs, pkg)
+			slog.Debug("Package found", "name", name, "dir", pkg.Dir, "bundle", pkg.Bundle)
+			continue
+		}
+		searched := []string{filepath.Join(baseDir, PackagesDir)}
+		for _, entry := range searchPath {
+			searched = append(searched, filepath.Join(entry, PackagesDir))
+			for _, b := range Bundles(entry) {
+				searched = append(searched, filepath.Join(b.Dir, PackagesDir))
 			}
 		}
-		if !found {
-			searched := make([]string, len(dirs))
-			for i, dir := range dirs {
-				if dir == "" {
-					dir = "."
-				}
-				searched[i] = dir
-			}
-			hint := ""
-			if other := entryFold(searched, name); other != "" {
-				hint = fmt.Sprintf("; package names are case-sensitive, there is %s", other)
-			}
-			return nil, fmt.Errorf("%w: use: package %s not found (searched %s for %s/%s.css or %s/%s.lua%s)",
-				errkind.IO, name, strings.Join(searched, ", "), name, name, name, name, hint)
+		hint := ""
+		if other := entryFold(searched, name); other != "" {
+			hint = fmt.Sprintf("; package names are case-sensitive, there is %s", other)
 		}
+		return nil, fmt.Errorf("%w: use: package %s not found (searched %s for %s/%s.css or %s/%s.lua%s)",
+			errkind.IO, name, strings.Join(searched, ", "), name, name, name, name, hint)
 	}
 	return pkgs, nil
+}
+
+// findPackage looks name up in baseDir/packages/, then in each entry
+// of searchPath.
+func findPackage(name, baseDir string, searchPath []string) (Package, bool, error) {
+	if pkg, ok := packageIn(filepath.Join(baseDir, PackagesDir), name); ok {
+		return pkg, true, nil
+	}
+	for _, entry := range searchPath {
+		var pkg Package
+		accept := func(dir string) bool {
+			p, ok := packageIn(filepath.Dir(dir), name)
+			if ok {
+				pkg = p
+			}
+			return ok
+		}
+		root, ok, err := FindInEntry(entry, PackagesDir, name, accept)
+		if err != nil {
+			return Package{}, false, err
+		}
+		if ok {
+			pkg.Bundle = root.Bundle
+			return pkg, true, nil
+		}
+	}
+	return Package{}, false, nil
 }
 
 // entryFold returns the path of the first entry in dirs that equals
@@ -114,9 +138,9 @@ func DocumentPackages(fm Frontmatter, baseDir string, opts Options) ([]Package, 
 // or a preloaded module of that name is a usage error, not something
 // the package replaces.
 //
-// The package directory goes in front of package.path for the
-// package's own modules, unless package.path is empty (--safe clears
-// it and require() then only returns preloaded modules).
+// require() in the package finds the package's own modules first, in
+// its directory (packageRequire), also under --safe, and runs them in
+// the package's environment; package.path is not changed (glu#15).
 func loadPackagesLua(l *lua.State, pkgs []Package) error {
 	for _, pkg := range pkgs {
 		if pkg.Lua == "" {
@@ -127,11 +151,10 @@ func loadPackagesLua(l *lua.State, pkgs []Package) error {
 		}
 		slog.Info("Loading package Lua file", "package", pkg.Name, "file", pkg.Lua)
 		markUserLua(l)
-		prependPackageDir(l, pkg.Dir)
 		if err := lua.LoadFile(l, pkg.Lua, "t"); err != nil {
 			return fmt.Errorf("%w: package %s: %s", errkind.Lua, pkg.Name, err.Error())
 		}
-		pushPackageEnv(l)
+		pushPackageEnv(l, pkg)
 		// The first upvalue of a main chunk is its _ENV.
 		if _, ok := lua.SetUpValue(l, -2, 1); !ok {
 			l.Pop(2) // env, chunk
@@ -155,14 +178,87 @@ func loadPackagesLua(l *lua.State, pkgs []Package) error {
 	return nil
 }
 
-// pushPackageEnv pushes a new, empty environment for a package chunk
-// whose metatable reads missing names from the global table.
-func pushPackageEnv(l *lua.State) {
+// pushPackageEnv pushes a new environment for a package chunk whose
+// metatable reads missing names from the global table. It holds only
+// the package's own require.
+func pushPackageEnv(l *lua.State, pkg Package) {
 	l.NewTable()
 	l.NewTable()
 	l.PushGlobalTable()
 	l.SetField(-2, "__index")
 	l.SetMetaTable(-2)
+	l.PushValue(-1) // upvalue 1: the environment
+	l.NewTable()    // upvalue 2: the modules loaded so far
+	l.PushGoClosure(packageRequire(pkg), 2)
+	l.SetField(-2, "require")
+}
+
+// packageRequire returns the require function of a package. A module
+// name maps to a file in the package directory the way package.path
+// does (a.b is a/b.lua or a/b/init.lua). Such a module runs in the
+// package's environment, gets its name and file as ..., and is loaded
+// once per package. Every other name, the package's own included, goes
+// to the global require: glu modules, other packages, LUA_PATH and
+// GLUPATH. Modules of different packages never meet, whatever their
+// names, and the package directory does not need to be on package.path,
+// so this works under --safe as well.
+func packageRequire(pkg Package) lua.Function {
+	return func(l *lua.State) int {
+		name := lua.CheckString(l, 1)
+		l.Field(lua.UpValueIndex(2), name)
+		if !l.IsNil(-1) {
+			return 1
+		}
+		l.Pop(1)
+		file, ok := packageModule(pkg.Dir, name)
+		if !ok || name == pkg.Name {
+			l.Global("require")
+			l.PushString(name)
+			if err := l.ProtectedCall(1, 1, 0); err != nil {
+				msg, _ := l.ToString(-1)
+				if strings.Contains(msg, "module '"+name+"' not found") {
+					msg += "\n\tno module " + name + " in package " + pkg.Name + " (" + pkg.Dir + ")"
+				}
+				l.Pop(1)
+				lua.Errorf(l, "%s", msg)
+			}
+			return 1
+		}
+		if err := lua.LoadFile(l, file, "t"); err != nil {
+			lua.Errorf(l, "error loading module '%s' from file '%s':\n\t%s", name, file, err.Error())
+		}
+		l.PushValue(lua.UpValueIndex(1))
+		lua.SetUpValue(l, -2, 1)
+		l.PushString(name)
+		l.PushString(file)
+		l.Call(2, 1)
+		if l.IsNil(-1) {
+			l.Pop(1)
+			l.PushBoolean(true)
+		}
+		l.PushValue(-1)
+		l.SetField(lua.UpValueIndex(2), name)
+		return 1
+	}
+}
+
+// packageModule returns the file of module name in the package
+// directory dir: a.b is dir/a/b.lua or dir/a/b/init.lua.
+func packageModule(dir, name string) (string, bool) {
+	parts := strings.Split(name, ".")
+	for _, part := range parts {
+		if part == "" || strings.ContainsAny(part, `/\`) {
+			return "", false
+		}
+	}
+	rel := filepath.Join(parts...)
+	for _, cand := range []string{rel + ".lua", filepath.Join(rel, "init.lua")} {
+		p := filepath.Join(dir, cand)
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 // checkPackageGlobal returns a usage error if the package's name cannot
@@ -214,21 +310,4 @@ func isLuaIdentifier(s string) bool {
 		}
 	}
 	return true
-}
-
-// prependPackageDir puts dir/?.lua in front of a non-empty package.path.
-func prependPackageDir(l *lua.State, dir string) {
-	l.Global("package")
-	defer l.Pop(1)
-	if !l.IsTable(-1) {
-		return
-	}
-	l.Field(-1, "path")
-	cur, _ := l.ToString(-1)
-	l.Pop(1)
-	if cur == "" {
-		return
-	}
-	l.PushString(filepath.Join(dir, "?.lua") + ";" + cur)
-	l.SetField(-2, "path")
 }

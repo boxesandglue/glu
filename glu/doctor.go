@@ -178,9 +178,11 @@ func countFonts(dir string) int {
 }
 
 // checkSearchPath reports each directory of the search path value with
-// the packages it holds (directories <name>/ with <name>.css or
-// <name>.lua, loadable with use:) and the templates (<name>/template/,
-// for glu init). Missing directories are warnings: glu skips them.
+// the packages it holds (packages/<name>/ with <name>.css or
+// <name>.lua, loadable with use:), the templates (templates/<name>/,
+// for glu init) and the bundles (bundles/<name>/), and then each bundle
+// with its packages and templates. Missing directories are warnings:
+// glu skips them.
 func (d *doctor) checkSearchPath(value string) {
 	dirs := markdown.ParseSearchPath(value)
 	if len(dirs) == 0 {
@@ -197,32 +199,53 @@ func (d *doctor) checkSearchPath(value string) {
 			d.warn("%s is not a directory", dir)
 			continue
 		}
-		pkgs := markdown.ListPackages(dir)
-		tpls := templatesIn(dir)
-		if len(pkgs) == 0 && len(tpls) == 0 {
-			d.ok("%s (no packages or templates)", dir)
-			continue
+		bundles := markdown.Bundles(dir)
+		parts := rootContents(markdown.Root{Dir: dir})
+		if len(bundles) > 0 {
+			names := make([]string, len(bundles))
+			for i, b := range bundles {
+				names[i] = b.Bundle
+			}
+			parts = append(parts, "bundles: "+strings.Join(names, ", "))
 		}
-		msg := dir
+		if len(parts) == 0 {
+			d.ok("%s (no packages, templates or bundles)", dir)
+		} else {
+			d.ok("%s, %s", dir, strings.Join(parts, ", "))
+		}
+		for _, b := range bundles {
+			if parts := rootContents(b); len(parts) > 0 {
+				d.ok("%s, %s", b.Dir, strings.Join(parts, ", "))
+			} else {
+				d.warn("%s is a bundle without packages or templates", b.Dir)
+			}
+		}
+	}
+}
+
+// rootContents describes the packages and templates of root, as
+// "packages: offer (css+lua)" and "templates: letter".
+func rootContents(root markdown.Root) []string {
+	var parts []string
+	pkgs := markdown.ListPackages(root)
+	if len(pkgs) > 0 {
 		names := make([]string, len(pkgs))
 		for i, pkg := range pkgs {
-			var parts []string
+			var kinds []string
 			if pkg.CSS != "" {
-				parts = append(parts, "css")
+				kinds = append(kinds, "css")
 			}
 			if pkg.Lua != "" {
-				parts = append(parts, "lua")
+				kinds = append(kinds, "lua")
 			}
-			names[i] = pkg.Name + " (" + strings.Join(parts, "+") + ")"
+			names[i] = pkg.Name + " (" + strings.Join(kinds, "+") + ")"
 		}
-		if len(names) > 0 {
-			msg += ", packages: " + strings.Join(names, ", ")
-		}
-		if len(tpls) > 0 {
-			msg += ", templates: " + strings.Join(tpls, ", ")
-		}
-		d.ok("%s", msg)
+		parts = append(parts, "packages: "+strings.Join(names, ", "))
 	}
+	if tpls := templatesIn(root); len(tpls) > 0 {
+		parts = append(parts, "templates: "+strings.Join(tpls, ", "))
+	}
+	return parts
 }
 
 func (d *doctor) checkExternalTools() {

@@ -10,7 +10,9 @@ import (
 
 func TestDoctorSearchPath(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"pkgs/offer/offer.css", "pkgs/offer/offer.lua", "pkgs/letter/template/letter.md", "empty/readme.txt", "file"} {
+	for _, name := range []string{"pkgs/packages/offer/offer.css", "pkgs/packages/offer/offer.lua", "pkgs/templates/letter/letter.md",
+		"pkgs/bundles/koma/packages/scrbrief/scrbrief.css", "pkgs/bundles/koma/templates/brief/brief.md", "pkgs/bundles/empty/readme.txt",
+		"empty/readme.txt", "file"} {
 		p := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -32,8 +34,10 @@ func TestDoctorSearchPath(t *testing.T) {
 	d.checkSearchPath(value)
 	got := out.String()
 	for _, want := range []string{
-		"[OK]   " + filepath.Join(root, "pkgs") + ", packages: offer (css+lua), templates: letter",
-		"[OK]   " + filepath.Join(root, "empty") + " (no packages or templates)",
+		"[OK]   " + filepath.Join(root, "pkgs") + ", packages: offer (css+lua), templates: letter, bundles: empty, koma",
+		"[OK]   " + filepath.Join(root, "pkgs", "bundles", "koma") + ", packages: scrbrief (css), templates: brief",
+		"[WARN] " + filepath.Join(root, "pkgs", "bundles", "empty") + " is a bundle without packages or templates",
+		"[OK]   " + filepath.Join(root, "empty") + " (no packages, templates or bundles)",
 		"[WARN] " + filepath.Join(root, "missing") + " does not exist",
 		"[WARN] " + filepath.Join(root, "file") + " is not a directory",
 	} {
@@ -41,8 +45,8 @@ func TestDoctorSearchPath(t *testing.T) {
 			t.Errorf("doctor output lacks %q:\n%s", want, got)
 		}
 	}
-	if d.oks != 2 || d.warns != 2 || d.fails != 0 {
-		t.Errorf("counts ok=%d warn=%d fail=%d; want 2/2/0", d.oks, d.warns, d.fails)
+	if d.oks != 3 || d.warns != 3 || d.fails != 0 {
+		t.Errorf("counts ok=%d warn=%d fail=%d; want 3/3/0", d.oks, d.warns, d.fails)
 	}
 
 	out.Reset()
