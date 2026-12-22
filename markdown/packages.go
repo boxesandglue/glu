@@ -22,8 +22,8 @@ import (
 //
 // A name must be a plain directory name; one with a path separator or
 // "." / ".." is a usage error. A package found nowhere is an IO error
-// that names every directory that was searched, as is one found in two
-// bundles of the same search path entry.
+// that names every directory that was searched (a *PackageNotFoundError),
+// as is one found in two bundles of the same search path entry.
 func ResolvePackages(names []string, baseDir string, searchPath []string) ([]Package, error) {
 	if baseDir == "" {
 		baseDir = "."
@@ -58,11 +58,22 @@ func ResolvePackages(names []string, baseDir string, searchPath []string) ([]Pac
 		if other := entryFold(searched, name); other != "" {
 			hint = fmt.Sprintf("; package names are case-sensitive, there is %s", other)
 		}
-		return nil, fmt.Errorf("%w: use: package %s not found (searched %s for %s/%s.css or %s/%s.lua%s)",
-			errkind.IO, name, strings.Join(searched, ", "), name, name, name, name, hint)
+		return nil, &PackageNotFoundError{Name: name, err: fmt.Errorf("%w: use: package %s not found (searched %s for %s/%s.css or %s/%s.lua%s)",
+			errkind.IO, name, strings.Join(searched, ", "), name, name, name, name, hint)}
 	}
 	return pkgs, nil
 }
+
+// PackageNotFoundError is the error of ResolvePackages for a package
+// found nowhere, an errkind.IO error. Name lets the caller add a hint,
+// such as glu pointing to a template of that name.
+type PackageNotFoundError struct {
+	Name string
+	err  error
+}
+
+func (e *PackageNotFoundError) Error() string { return e.err.Error() }
+func (e *PackageNotFoundError) Unwrap() error { return e.err }
 
 // findPackage looks name up in baseDir/packages/, then in each entry
 // of searchPath.

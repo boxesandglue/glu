@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -48,17 +47,15 @@ type projectTemplate struct {
 // expansion in Markdown mode).
 //
 //	glu init                       → "report" in the current directory
-//	glu init list                  → print the available templates
 //	glu init <template>            → <template> in the current directory
 //	glu init <template> <dir>      → <template> in <dir>
 //
 // Templates are looked up in the directories of searchPath ($GLUPATH)
 // first, in order, then among the built-in ones, so a template of the
 // search path overrides a built-in one of the same name.
+//
+// 'glu list templates' shows the templates (glu/list.go).
 func runInit(args []string, searchPath []string) error {
-	if len(args) == 1 && args[0] == "list" {
-		return listTemplates(os.Stdout, searchPath)
-	}
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") {
 			return fmt.Errorf("%w: 'glu init' takes positional arguments only ('glu init [TEMPLATE] [DIR]'). Got flag %q", errkind.Usage, a)
@@ -97,9 +94,8 @@ func runInit(args []string, searchPath []string) error {
 }
 
 // validTemplateName reports whether name is a plain directory name.
-// "list" is the subcommand, not a template.
 func validTemplateName(name string) bool {
-	return name != "" && name != "." && name != ".." && name != "list" && !strings.ContainsAny(name, `/\`)
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
 }
 
 // templateIn returns the template called name in root (a search path
@@ -221,6 +217,10 @@ func findTemplate(name string, searchPath []string) (projectTemplate, error) {
 	if tpl, ok := builtinTemplate(name); ok {
 		return tpl, nil
 	}
+	if pkgs, err := markdown.ResolvePackages([]string{name}, ".", searchPath); err == nil && len(pkgs) == 1 {
+		return projectTemplate{}, fmt.Errorf("%w: %s is a package, not a template (%s); load it into a document with 'use: %s'",
+			errkind.Usage, name, pkgs[0].Dir, name)
+	}
 	var names []string
 	for _, tpl := range allTemplates(searchPath) {
 		names = append(names, tpl.Name)
@@ -229,28 +229,17 @@ func findTemplate(name string, searchPath []string) (projectTemplate, error) {
 		errkind.Usage, name, strings.Join(names, ", "))
 }
 
-// listTemplates prints the templates with their origin and a one-line
-// description taken from the main document.
-func listTemplates(w io.Writer, searchPath []string) error {
-	fmt.Fprintln(w, "Available templates:")
-	for _, tpl := range allTemplates(searchPath) {
-		line := fmt.Sprintf("  %-12s", tpl.Name)
-		if descr := templateDescription(tpl.FS); descr != "" {
-			line += " " + descr
-		}
-		if tpl.Origin != "built-in" {
-			line += " (" + tpl.Origin + ")"
-		}
-		fmt.Fprintln(w, line)
-	}
-	fmt.Fprintf(w, "\nUsage: glu init [TEMPLATE] [DIR]   (defaults: TEMPLATE=%s DIR=.)\n", defaultTemplate)
-	fmt.Fprintf(w, "Your own templates: templates/<name>/ in $GLUPATH or its bundles, see 'glu --help'.\n")
-	return nil
-}
-
-// templateDescription returns the first H1 of the template's main
-// Markdown file, or its front-matter title.
-func templateDescription(fsys fs.FS) string {
+// templateDoc returns the description of a template: the doc comment
+// at the top of its main document, if that is a .tmpl file, else the
+// document's first H1, else its title: key. summary is the first line
+// of the comment, body the rest; without a comment body is "".
+//
+// The doc comment is a text/template comment, {{/* ... */}} or with
+// trim markers {{- /* ... */ -}}, as the first thing in the file. It is
+// removed when glu init expands the file, so it does not end up in the
+// new document; with -}} the line break after it goes too, and the
+// front matter stays on the first line.
+func templateDoc(fsys fs.FS) (summary, body string) {
 	var files []string
 	if entries, err := fs.ReadDir(fsys, "."); err == nil {
 		for _, e := range entries {
@@ -261,12 +250,17 @@ func templateDescription(fsys fs.FS) string {
 	}
 	doc := mainDocument(files)
 	if doc == "" {
-		return ""
+		return "", ""
 	}
 	data, err := fs.ReadFile(fsys, doc)
 	if err != nil {
 		if data, err = fs.ReadFile(fsys, doc+templateSuffix); err != nil {
-			return ""
+			return "", ""
+		}
+		if comment, ok := templateComment(string(data)); ok {
+			if summary, body = markdown.SplitDoc(comment); summary != "" {
+				return summary, body
+			}
 		}
 	}
 	s := strings.TrimLeft(string(data), " \t\r\n")
@@ -274,7 +268,7 @@ func templateDescription(fsys fs.FS) string {
 	if strings.HasPrefix(s, "---") {
 		if i := strings.Index(s[3:], "\n---"); i >= 0 {
 			for _, line := range strings.Split(s[3:3+i], "\n") {
-				if v, ok := strings.CutPrefix(strings.TrimSpace(line), "title:"); ok {
+				if v, ok := strings.CutPrefix(line, "title:"); ok {
 					title = strings.Trim(strings.TrimSpace(v), `"'`)
 				}
 			}
@@ -284,10 +278,32 @@ func templateDescription(fsys fs.FS) string {
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "# ") {
-			return strings.TrimSpace(line[2:])
+			return strings.TrimSpace(line[2:]), ""
 		}
 	}
-	return title
+	return title, ""
+}
+
+// templateComment returns the text of the text/template comment that
+// starts src, with the lines after the first dedented.
+func templateComment(src string) (string, bool) {
+	src = strings.TrimPrefix(src, "\uFEFF")
+	rest, ok := strings.CutPrefix(src, "{{/*")
+	if !ok {
+		if rest, ok = strings.CutPrefix(src, "{{- /*"); !ok {
+			return "", false
+		}
+	}
+	end := strings.Index(rest, "*/")
+	if end < 0 {
+		return "", false
+	}
+	if after := rest[end+2:]; !strings.HasPrefix(after, "}}") && !strings.HasPrefix(after, " -}}") {
+		return "", false
+	}
+	lines := strings.Split(strings.ReplaceAll(rest[:end], "\r\n", "\n"), "\n")
+	lines = append([]string{strings.TrimSpace(lines[0])}, markdown.Dedent(lines[1:])...)
+	return strings.Join(lines, "\n"), true
 }
 
 // mainDocument picks the document to render from a list of file names

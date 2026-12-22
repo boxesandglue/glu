@@ -9,6 +9,9 @@ glu - typesetting with boxes and glue
 *glu* [_options_] _FILE_++
 *glu* [_options_] *--input-format* _FMT_ *-o* _PDF_ *-*++
 *glu* *doctor*++
+*glu* *list* [*templates*|*packages*]++
+*glu* *help* [_NAME_]++
+*glu* *init* [_TEMPLATE_] [_DIR_]++
 *glu* *completion* _bash_|_zsh_|_fish_
 
 # DESCRIPTION
@@ -150,8 +153,19 @@ forwarded — see *MULTI-CALL BINARY*.
 *version*
 	Same as *--version*.
 
-*help*
-	Same as *--help*.
+*help* [_NAME_]
+	Without _NAME_ the same as *--help*. With _NAME_, show the template
+	or package _NAME_ as *glu init* and *use:* would find it from the
+	current directory: its directory, its files, others of the same
+	name that it hides, and its documentation (see *PACKAGES*). A name
+	that is both a template and a package shows both.
+
+*list* [*templates*|*packages*]
+	List the templates and the packages, or only one of the two, with
+	a one-line description and the directory. A template or package
+	hidden by an earlier one of the same name is listed as such, one
+	in two bundles of one *GLUPATH* directory as a conflict. Packages
+	are looked up from the current directory, as for a document in it.
 
 *init* [_TEMPLATE_] [_DIR_]
 	Scaffold a new glu project from _TEMPLATE_ (default: *report*) in
@@ -171,8 +185,23 @@ forwarded — see *MULTI-CALL BINARY*.
 	_2026-12-03_, any other argument is a Go time layout such as
 	*"02.01.2006"*. All other files are copied unchanged.
 
-	*glu init list* prints the available templates with a one-line
-	description and, for those of the search path, their directory.
+	*glu list templates* shows the templates. A template describes
+	itself in a text/template comment at the very top of its main
+	document, which must end in _.tmpl_ for that: the first line is
+	the description *glu list* shows, the rest is what *glu help*
+	adds. The comment disappears when the template is copied, and
+	with *-}}* the line break after it too:
+
+	```
+	{{/* Offer on the company letterhead.
+
+	   Needs the package letterhead. */ -}}
+	---
+	title: Offer
+	```
+
+	Without such a comment the description is the document's first
+	level 1 heading, else its *title:* key.
 
 *completion* _SHELL_
 	Write a shell completion script to stdout. _SHELL_ is *bash*,
@@ -340,8 +369,16 @@ _util.lua_. Every other name goes to the global *require()*.
 Options go in the front matter under the package name and are read
 from *\_frontmatter.offer*.
 
-*glu doctor* lists the packages, templates and bundles it finds in
-*GLUPATH*.
+A package documents itself in a doc comment at the top of
+_<name>.lua_: the lines starting with *---*, as for LDoc and the Lua
+language server. The first line is the description *glu list* shows,
+the rest is what *glu help* adds. Without one glu takes a comment
+starting with */\*\** at the top of _<name>.css_. Blank lines may come
+before the comment, nothing else.
+
+*glu list packages* shows the packages, *glu help offer* the
+documentation of one. *glu doctor* lists the packages, templates and
+bundles of each *GLUPATH* directory.
 
 # AUX FILE AND AUTO-RERUN
 

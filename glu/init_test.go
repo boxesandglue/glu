@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/boxesandglue/glu/internal/errkind"
+	"github.com/boxesandglue/glu/markdown"
 )
 
 // writeFiles creates the files below root, with their content.
@@ -128,12 +128,20 @@ func TestInitBundleTemplate(t *testing.T) {
 	if !errors.Is(err, errkind.IO) || !strings.Contains(err.Error(), "more than one bundle") {
 		t.Errorf("want an IO error for a template in two bundles, got %v", err)
 	}
-	var out bytes.Buffer
-	if err := listTemplates(&out, []string{gp}); err != nil {
-		t.Fatal(err)
+	var rechnung, twice []listItem
+	for _, it := range listTemplates([]string{gp}) {
+		switch it.name {
+		case "rechnung":
+			rechnung = append(rechnung, it)
+		case "twice":
+			twice = append(twice, it)
+		}
 	}
-	if !strings.Contains(out.String(), filepath.Join(gp, "bundles", "briefe", "templates", "rechnung")) {
-		t.Errorf("list lacks the bundle template:\n%s", out.String())
+	if len(rechnung) != 1 || rechnung[0].dir != filepath.Join(gp, "bundles", "briefe", "templates", "rechnung") || rechnung[0].bundle != "briefe" {
+		t.Errorf("list lacks the bundle template: %+v", rechnung)
+	}
+	if len(twice) != 2 || !twice[0].ambiguous || !twice[1].ambiguous {
+		t.Errorf("the template in two bundles is not marked: %+v", twice)
 	}
 }
 
@@ -176,7 +184,7 @@ func TestInitTemplateError(t *testing.T) {
 }
 
 func TestInitTemplateNames(t *testing.T) {
-	for _, name := range []string{"../x", "a/b", ".", "list"} {
+	for _, name := range []string{"../x", "a/b", "."} {
 		if _, err := findTemplate(name, nil); !errors.Is(err, errkind.Usage) {
 			t.Errorf("findTemplate(%q) = %v, want a usage error", name, err)
 		}
@@ -200,24 +208,71 @@ func TestFormatDate(t *testing.T) {
 	}
 }
 
-func TestInitList(t *testing.T) {
+// "list" is an ordinary template name since glu list took over the
+// listing.
+func TestInitTemplateCalledList(t *testing.T) {
 	gp := t.TempDir()
-	writeFiles(t, gp, map[string]string{
-		"templates/angebot/angebot.md.tmpl": "---\ntitle: Angebot\n---\n\nText\n",
-	})
-	var out bytes.Buffer
-	if err := listTemplates(&out, []string{gp}); err != nil {
+	writeFiles(t, gp, map[string]string{"templates/list/list.md": "a list"})
+	dir := filepath.Join(t.TempDir(), "out")
+	if err := runInit([]string{"list", dir}, []string{gp}); err != nil {
 		t.Fatal(err)
 	}
-	got := out.String()
-	for _, want := range []string{
-		"angebot      Angebot (" + filepath.Join(gp, "templates", "angebot") + ")",
-		"  bare",
-		"Usage: glu init [TEMPLATE] [DIR]",
+	if got := readFile(t, filepath.Join(dir, "list.md")); got != "a list" {
+		t.Errorf("list.md = %q", got)
+	}
+}
+
+// glu init with the name of a package says so.
+func TestInitPackageName(t *testing.T) {
+	gp := t.TempDir()
+	writeFiles(t, gp, map[string]string{"packages/texlogo/texlogo.css": ""})
+	_, err := findTemplate("texlogo", []string{gp})
+	if !errors.Is(err, errkind.Usage) || !strings.Contains(err.Error(), "is a package, not a template") ||
+		!strings.Contains(err.Error(), "'use: texlogo'") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A template describes itself with a text/template comment at the top
+// of its main document, if that is a .tmpl file; else the first H1 or
+// the title: key count. A description: key no longer does.
+func TestTemplateDoc(t *testing.T) {
+	for _, c := range []struct{ file, doc, summary, body string }{
+		{"x.md.tmpl", "{{/* Offer on letter paper.\n\n   Needs the package letterhead.\n     Indented. */ -}}\n---\ntitle: Angebot\n---\n\n# A-001\n",
+			"Offer on letter paper.", "Needs the package letterhead.\n  Indented."},
+		{"x.md.tmpl", "{{- /*\nSummary on the next line.\n*/ -}}\n# A-001\n", "Summary on the next line.", ""},
+		{"x.md.tmpl", "{{/* One line. */}}\n# A-001\n", "One line.", ""},
+		{"x.md", "{{/* Copied as it is, so no doc comment. */}}\n# A-001\n", "A-001", ""},
+		{"x.md.tmpl", "\n{{/* Not at the top. */}}\n# A-001\n", "A-001", ""},
+		{"x.md.tmpl", "---\ntitle: Angebot\ndescription: ignored\n---\n\n# A-001\n", "A-001", ""},
+		{"x.md", "---\ntitle: Angebot\nattachments:\n  - file: a.xml\n---\n\nText\n", "Angebot", ""},
+		{"x.md", "# Hello\n", "Hello", ""},
 	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("list lacks %q:\n%s", want, got)
+		gp := t.TempDir()
+		writeFiles(t, gp, map[string]string{"templates/x/" + c.file: c.doc})
+		tpl, ok := templateIn(markdown.Root{Dir: gp}, "x")
+		if !ok {
+			t.Fatal("template x not found")
 		}
+		if s, b := templateDoc(tpl.FS); s != c.summary || b != c.body {
+			t.Errorf("templateDoc(%q) = %q / %q, want %q / %q", c.doc, s, b, c.summary, c.body)
+		}
+	}
+}
+
+// The doc comment does not end up in the new document, and the front
+// matter stays on the first line.
+func TestInitDropsTemplateDoc(t *testing.T) {
+	gp := t.TempDir()
+	writeFiles(t, gp, map[string]string{
+		"templates/offer/offer.md.tmpl": "{{/* Offer.\n\n   More. */ -}}\n---\ntitle: Offer\n---\n",
+	})
+	dir := filepath.Join(t.TempDir(), "out")
+	if err := runInit([]string{"offer", dir}, []string{gp}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, "offer.md")); got != "---\ntitle: Offer\n---\n" {
+		t.Errorf("offer.md = %q", got)
 	}
 }
 

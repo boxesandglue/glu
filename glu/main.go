@@ -223,11 +223,12 @@ func dothings() error {
 	op.On("--trace LIST", "Debug overlays: boxmodel, dests, hboxes, hyperlinks, linegrid (comma-separated)", &traceStr)
 	op.On("--clean", "Remove auxiliary files before processing", &clean)
 	op.On("--cpuprofile FILE", "Write CPU profile to file", &cpuprofile)
-	op.Command("help", "Show the help message")
+	op.Command("help", "Show the help message; 'glu help NAME' documents a template or package")
 	op.Command("version", "Print version and exit")
 	op.Command("doctor", "Run environment self-checks")
 	op.Command("completion", "Print shell completion script (bash|zsh|fish)")
-	op.Command("init", "Scaffold a project from a template, also from $GLUPATH ('glu init list')")
+	op.Command("init", "Scaffold a project from a template, also from $GLUPATH")
+	op.Command("list", "List the templates and packages ('glu list templates|packages')")
 	if err := op.Parse(); err != nil {
 		// --help / -h prints the help text and returns ErrHelp — not
 		// an actual error from the user's perspective.
@@ -337,8 +338,16 @@ func dothings() error {
 		printVersion(os.Stdout)
 		return nil
 	case "help":
-		op.Help()
-		return nil
+		switch len(op.Extra) {
+		case 1:
+			op.Help()
+			return nil
+		case 2:
+			return runHelp(os.Stdout, op.Extra[1], ".", markdown.ParseSearchPath(os.Getenv(markdown.SearchPathEnv)))
+		}
+		return fmt.Errorf("%w: usage: glu help [NAME]", errkind.Usage)
+	case "list":
+		return runList(os.Stdout, op.Extra[1:], ".", markdown.ParseSearchPath(os.Getenv(markdown.SearchPathEnv)))
 	case "doctor":
 		if n := runDoctor(os.Stdout); n > 0 {
 			return fmt.Errorf("doctor reported %d failure(s)", n)
@@ -642,6 +651,7 @@ func dothings() error {
 
 func main() {
 	if err := dothings(); err != nil {
+		err = withKindHint(err, markdown.ParseSearchPath(os.Getenv(markdown.SearchPathEnv)))
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(exitCode(err))
 	}

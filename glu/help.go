@@ -10,7 +10,8 @@ Usage: glu [options] <filename.lua|filename.md|filename.html>
        glu doctor                                     (environment checks)
        glu completion bash|zsh|fish                   (shell completion)
        glu init [TEMPLATE] [DIR]                      (scaffold a project)
-       glu init list                                  (list templates)
+       glu list [templates|packages]                  (what init and use: find)
+       glu help NAME                                  (about a template or package)
 
 EXAMPLES
 
@@ -50,12 +51,18 @@ EXAMPLES
   GLUPATH=~/glu glu offer.md
       Look up the css: file, attachments, use: packages and require()d
       Lua modules next to offer.md first, then in ~/glu.
-      'glu doctor' lists the packages it finds there.
+      'glu list' shows the templates and packages it finds there.
+
+  glu help offer
+      Show the template or package offer: where it is, its files and
+      its documentation. A package documents itself with --- lines at
+      the top of offer.lua (or a /** comment at the top of offer.css):
+      the first line is the description 'glu list' shows.
 
   glu init report mydoc
       Scaffold a new glu project in ./mydoc using the 'report' template
       (index.md + style.css). Without a directory the files go into
-      the current one. Run 'glu init list' to see all templates.
+      the current one. Run 'glu list templates' to see all templates.
 
   glu init offer
       Copy your own template offer from $GLUPATH: a directory
