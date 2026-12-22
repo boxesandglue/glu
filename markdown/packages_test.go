@@ -50,17 +50,43 @@ func TestResolvePackages(t *testing.T) {
 	}
 }
 
+// Package names are case-sensitive on every file system. On a
+// case-insensitive one (macOS, Windows) "Offer" would otherwise find
+// offer/ as a package of its own, loaded a second time.
+func TestResolvePackagesCase(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"lib/offer/offer.css":   "",
+		"lib/letter/Letter.lua": "",
+	})
+	lib := filepath.Join(root, "lib")
+
+	_, err := ResolvePackages([]string{"offer", "Offer"}, root, []string{lib})
+	if !errors.Is(err, errkind.IO) || !strings.Contains(err.Error(), "package Offer not found") || !strings.Contains(err.Error(), filepath.Join(lib, "offer")) {
+		t.Errorf("want an IO error for Offer that points to offer/, got %v", err)
+	}
+	if _, err := ResolvePackages([]string{"letter"}, root, []string{lib}); !errors.Is(err, errkind.IO) {
+		t.Errorf("letter/Letter.lua is no package letter, got %v", err)
+	}
+}
+
 // renderDoc renders root/doc/<name> with the given options (lib is the
 // search path) and returns the PDF.
 func renderDoc(t *testing.T, root, name string, opts Options) ([]byte, error) {
 	t.Helper()
+	return renderDocSetup(t, root, name, opts, func(l *lua.State) {
+		lua.OpenLibraries(l)
+		luafrontend.Open(l)
+	})
+}
+
+// renderDocSetup is renderDoc with setup as Options.SetupLua.
+func renderDocSetup(t *testing.T, root, name string, opts Options, setup func(*lua.State)) ([]byte, error) {
+	t.Helper()
 	opts.OutputPath = filepath.Join(root, "doc.pdf")
 	opts.MaxPasses = 3
 	opts.SearchPath = []string{filepath.Join(root, "lib")}
-	opts.SetupLua = func(l *lua.State) {
-		lua.OpenLibraries(l)
-		luafrontend.Open(l)
-	}
+	opts.SetupLua = setup
 	input := filepath.Join(root, "doc", name)
 	var err error
 	if filepath.Ext(name) == ".md" {
@@ -120,31 +146,104 @@ func TestPackageFromUseOption(t *testing.T) {
 }
 
 // The package Lua runs before the companion file, gets (name, dir) as
-// ..., can require its own modules, and its result is what require(name)
-// returns. A package without a result is loaded as true. The checks run
-// in the companion file: a failing assert fails the render.
+// ..., can require its own modules, and its result is both the global
+// of the package's name and what require(name) returns. A package
+// without a result is loaded as true. The checks run in the companion
+// file: a failing assert fails the render.
 func TestPackageLua(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "lib", "offer")
 	writeFiles(t, root, map[string]string{
 		"lib/offer/offer.lua": `local name, dir = ...
 local helper = require("helper")
-offer_loaded_before_companion = true
 return { name = name, dir = dir, greet = helper.greet, customer = _frontmatter.offer.customer }
 `,
 		"lib/offer/helper.lua": `return { greet = function(n) return "Offer for " .. n end }`,
-		"lib/plain/plain.lua":  `plain_ran = true`,
-		"doc/doc.md":           "---\nuse: offer, plain\noffer:\n  customer: ACME\n---\n\nx\n",
-		"doc/doc.lua": `assert(offer_loaded_before_companion, "package after companion")
-local offer = require("offer")
+		"lib/plain/plain.lua":  `local x = 1`,
+		"doc/doc.md":           "---\nuse: offer, plain\noffer:\n  customer: ACME\n---\n\n{= offer.greet(\"Inline\") =}\n",
+		"doc/doc.lua": `assert(offer, "package global missing in the companion file")
+assert(offer == require("offer"), "global and require differ")
 assert(offer.name == "offer", "name: " .. tostring(offer.name))
 assert(offer.dir == ` + luaQuote(dir) + `, "dir: " .. tostring(offer.dir))
 assert(offer.greet(offer.customer) == "Offer for ACME", "options from _frontmatter")
-assert(plain_ran and require("plain") == true, "package without result")
+assert(plain == true and require("plain") == true, "package without result")
 `,
 	})
 	if _, err := renderDoc(t, root, "doc.md", Options{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Package code runs with an _ENV of its own (glu#14): assignments
+// without local stay in the package, two packages can use the same
+// global name without overwriting each other, and package functions
+// still read the globals live, including ones the document sets later.
+func TestPackageLuaIsolated(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"lib/a/a.lua": `local M = {}
+function M.hello() return "a" end
+hello = M.hello
+function helper() return "a helper" end
+M.helper = function() return helper() end
+M.late = function() return doc_value end
+return M
+`,
+		"lib/b/b.lua": `local M = {}
+hello = M.hello -- left over, nil
+return M
+`,
+		"doc/doc.md": "---\nuse: a, b\n---\n\n{= a.hello() =}\n",
+		"doc/doc.lua": `assert(hello == nil, "hello leaked into the globals")
+assert(helper == nil, "helper leaked into the globals")
+assert(a.helper() == "a helper", "package global inside the package")
+doc_value = "set by the document"
+assert(a.late() == "set by the document", "late global not visible to the package")
+assert(type(string.format) == "function" and type(b) == "table")
+`,
+	})
+	if _, err := renderDoc(t, root, "doc.md", Options{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The name of a package with a Lua part becomes a global, so it must
+// be a Lua identifier and must not replace a global or a preloaded
+// module. A stylesheet-only package has no such restriction.
+func TestPackageLuaName(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"my-pkg", "must be a Lua identifier"},
+		{"end", "must be a Lua identifier"},
+		{"string", "already taken"},
+		{"preloaded", "already taken"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFiles(t, root, map[string]string{
+				"lib/" + tc.name + "/" + tc.name + ".lua": `return {}`,
+				"doc/doc.md": "---\nuse: " + tc.name + "\n---\n\nx\n",
+			})
+			_, err := renderDocSetup(t, root, "doc.md", Options{}, func(l *lua.State) {
+				lua.OpenLibraries(l)
+				luafrontend.Open(l)
+				l.Field(lua.RegistryIndex, "_LOADED")
+				l.NewTable()
+				l.SetField(-2, "preloaded")
+				l.Pop(1)
+			})
+			if !errors.Is(err, errkind.Usage) || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "package "+tc.name) {
+				t.Errorf("want a usage error %q naming the package, got %v", tc.want, err)
+			}
+		})
+	}
+
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"lib/my-styles/my-styles.css": "@page { size: 100pt 200pt; margin: 10pt; }\n",
+		"doc/doc.md":                  "---\nuse: my-styles\n---\n\nx\n",
+	})
+	if _, err := renderDoc(t, root, "doc.md", Options{}); err != nil {
+		t.Errorf("stylesheet-only package with a dash: %v", err)
 	}
 }
 

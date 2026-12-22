@@ -8,7 +8,7 @@ letterhead:
   city: Springfield
 ---
 
-<p class="sender">{= require("letterhead").sender() =}</p>
+<p class="sender">{= letterhead.sender() =}</p>
 
 # Offer
 

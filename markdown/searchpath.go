@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/boxesandglue/glu/internal/errkind"
@@ -82,26 +83,40 @@ type Package struct {
 }
 
 // packageIn returns the package called name in dir, if dir/name/
-// holds name.css or name.lua as a regular file.
+// holds name.css or name.lua as a regular file. The names must match
+// the directory entries exactly: on a case-insensitive file system
+// "TeXlogo" would otherwise find texlogo/ as a second package of its
+// own (loaded twice, and as two globals), and fail on other systems.
 func packageIn(dir, name string) (Package, bool) {
 	pkg := Package{Name: name, Dir: filepath.Join(dir, name)}
-	if info, err := os.Stat(pkg.Dir); err != nil || !info.IsDir() {
+	if info, err := os.Stat(pkg.Dir); err != nil || !info.IsDir() || !hasEntry(dir, name) {
 		return Package{}, false
 	}
-	isFile := func(p string) bool {
+	entries, _ := os.ReadDir(pkg.Dir)
+	isFile := func(base string) (string, bool) {
+		p := filepath.Join(pkg.Dir, base)
 		info, err := os.Stat(p)
-		return err == nil && !info.IsDir()
+		return p, err == nil && !info.IsDir() && slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == base })
 	}
-	if p := filepath.Join(pkg.Dir, name+".css"); isFile(p) {
+	if p, ok := isFile(name + ".css"); ok {
 		pkg.CSS = p
 	}
-	if p := filepath.Join(pkg.Dir, name+".lua"); isFile(p) {
+	if p, ok := isFile(name + ".lua"); ok {
 		pkg.Lua = p
 	}
 	if pkg.CSS == "" && pkg.Lua == "" {
 		return Package{}, false
 	}
 	return pkg, true
+}
+
+// hasEntry reports whether dir has an entry spelled exactly name.
+func hasEntry(dir, name string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == name })
 }
 
 // ListPackages returns the packages directly below dir, sorted by

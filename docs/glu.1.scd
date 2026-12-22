@@ -312,11 +312,20 @@ and *url()* inside it resolve next to the stylesheet.
 The Lua file runs before the companion script, like a module that
 *require()* loads: it receives the package name and directory as
 *...*, can *require()* modules from its own directory, and its return
-value becomes *package.loaded[name]*, so the document reaches it with
-*require("offer")*. Options go in the front matter under the package
-name and are read from *\_frontmatter.offer*. Give modules of a package
-distinct names (_offer_util.lua_, not _util.lua_): every loaded package
-puts its directory on *package.path*.
+value becomes the global *offer* and *package.loaded["offer"]*, so the
+document reaches it as *{= offer.title() =}* or *require("offer")*.
+The file runs with an environment of its own: globals assigned without
+*local* stay inside the package, the return value is all it exports.
+A document that wants short names sets them itself, for example
+*title = offer.title* in the companion script. The name of a package
+with a Lua file must be a Lua identifier and must not be a global or a
+module that exists already (*string*, *os*, *hobby*); either is a
+usage error. Package names are case-sensitive on every system.
+
+Options go in the front matter under the package name and are read
+from *\_frontmatter.offer*. Give modules of a package distinct names
+(_offer_util.lua_, not _util.lua_): every loaded package puts its
+directory on *package.path*.
 
 *glu doctor* lists the packages it finds in *GLUPATH*.
 
