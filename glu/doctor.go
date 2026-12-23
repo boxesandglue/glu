@@ -214,10 +214,17 @@ func (d *doctor) checkSearchPath(value string) {
 			d.ok("%s, %s", dir, strings.Join(parts, ", "))
 		}
 		for _, b := range bundles {
-			if parts := rootContents(b); len(parts) > 0 {
-				d.ok("%s, %s", b.Dir, strings.Join(parts, ", "))
-			} else {
+			parts := rootContents(b)
+			if len(parts) == 0 {
 				d.warn("%s is a bundle without packages or templates", b.Dir)
+				continue
+			}
+			if info, found, err := markdown.ReadBundleInfo(b.Dir); err == nil && found && info.Version != "" {
+				parts = append([]string{"version " + info.Version}, parts...)
+			}
+			d.ok("%s, %s", b.Dir, strings.Join(parts, ", "))
+			if note := bundleWarning(b.Dir); note != "" {
+				d.warn("%s: %s", b.Dir, note)
 			}
 		}
 	}

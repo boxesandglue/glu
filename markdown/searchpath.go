@@ -144,13 +144,14 @@ func FindInEntry(entry, kind, name string, accept func(dir string) bool) (Root, 
 // Package is a glu package: a directory packages/<name>/ that holds
 // <name>.css, <name>.lua or both. CSS and Lua are absolute paths, or ""
 // when the package does not have that part. Bundle names the bundle
-// the package comes from, if any.
+// the package comes from, if any, and BundleDir is its directory.
 type Package struct {
-	Name   string
-	Dir    string
-	CSS    string
-	Lua    string
-	Bundle string
+	Name      string
+	Dir       string
+	CSS       string
+	Lua       string
+	Bundle    string
+	BundleDir string
 }
 
 // packageIn returns the package called name in the packages directory
@@ -206,7 +207,9 @@ func ListPackages(root Root) []Package {
 			continue
 		}
 		if pkg, ok := packageIn(dir, e.Name()); ok {
-			pkg.Bundle = root.Bundle
+			if root.Bundle != "" {
+				pkg.Bundle, pkg.BundleDir = root.Bundle, root.Dir
+			}
 			pkgs = append(pkgs, pkg)
 		}
 	}

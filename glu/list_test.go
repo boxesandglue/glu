@@ -178,3 +178,57 @@ func TestWithKindHint(t *testing.T) {
 		t.Errorf("hint without a template: %v", got)
 	}
 }
+
+// glu help shows what a bundle's glu-bundle.yaml says, and warns when
+// the bundle needs a newer glu or its file is broken.
+func TestRunHelpBundleInfo(t *testing.T) {
+	gp := t.TempDir()
+	writeFiles(t, gp, map[string]string{
+		"bundles/cut/" + markdown.BundleFile:           "version: 1.2.0\nlicense: MIT\nglu: 0.0.70\n",
+		"bundles/cut/packages/ransom/ransom.css":       "/** Cutouts. */\n",
+		"bundles/cut/templates/ransom-letter/note.md":  "# Note\n",
+		"bundles/broken/" + markdown.BundleFile:        "glu: soon\n",
+		"bundles/broken/packages/brk/brk.css":          "",
+		"bundles/plain/packages/plainpkg/plainpkg.css": "",
+	})
+	old := Version
+	Version = "v0.0.68"
+	t.Cleanup(func() { Version = old })
+
+	var out bytes.Buffer
+	if err := runHelp(&out, "ransom", t.TempDir(), []string{gp}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"  Bundle:    cut, version 1.2.0, license MIT, glu 0.0.70 or newer\n",
+		"  Warning:   needs glu 0.0.70, this is glu v0.0.68\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("help ransom lacks %q:\n%s", want, out.String())
+		}
+	}
+
+	out.Reset()
+	if err := runHelp(&out, "ransom-letter", t.TempDir(), []string{gp}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "  Bundle:    cut, version 1.2.0") {
+		t.Errorf("help ransom-letter lacks the bundle line:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := runHelp(&out, "brk", t.TempDir(), []string{gp}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "  Bundle:    broken\n") || !strings.Contains(out.String(), `glu: "soon" is not a version`) {
+		t.Errorf("help brk:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := runHelp(&out, "plainpkg", t.TempDir(), []string{gp}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "  Bundle:    plain\n") || strings.Contains(out.String(), "Warning") {
+		t.Errorf("help plainpkg:\n%s", out.String())
+	}
+}

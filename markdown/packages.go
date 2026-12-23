@@ -95,7 +95,9 @@ func findPackage(name, baseDir string, searchPath []string) (Package, bool, erro
 			return Package{}, false, err
 		}
 		if ok {
-			pkg.Bundle = root.Bundle
+			if root.Bundle != "" {
+				pkg.Bundle, pkg.BundleDir = root.Bundle, root.Dir
+			}
 			return pkg, true, nil
 		}
 	}

@@ -56,3 +56,29 @@ func TestDoctorSearchPath(t *testing.T) {
 		t.Errorf("unset search path: %q", out.String())
 	}
 }
+
+// glu doctor shows a bundle's version and warns when it needs a newer
+// glu.
+func TestDoctorBundleInfo(t *testing.T) {
+	gp := t.TempDir()
+	writeFiles(t, gp, map[string]string{
+		"bundles/cut/glu-bundle.yaml":            "version: 1.2.0\nglu: 0.0.70\n",
+		"bundles/cut/packages/ransom/ransom.css": "",
+	})
+	old := Version
+	Version = "v0.0.68"
+	t.Cleanup(func() { Version = old })
+
+	var out bytes.Buffer
+	d := &doctor{out: &out}
+	d.checkSearchPath(gp)
+	dir := filepath.Join(gp, "bundles", "cut")
+	for _, want := range []string{
+		"[OK]   " + dir + ", version 1.2.0, packages: ransom (css)",
+		"[WARN] " + dir + ": needs glu 0.0.70, this is glu v0.0.68",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("doctor output lacks %q:\n%s", want, out.String())
+		}
+	}
+}

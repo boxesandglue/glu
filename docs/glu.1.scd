@@ -347,6 +347,16 @@ Bundles are searched after the directory's own _packages/_ and
 _templates/_; two bundles of one directory with the same package or
 template are an IO error naming both.
 
+A bundle describes itself in _glu-bundle.yaml_ at its top: *name*,
+*version*, *summary*, *authors*, *license* (an SPDX identifier),
+*glu* (the oldest glu release it works with, such as _0.0.68_),
+*keywords* and *example*. Every key is optional, unknown keys are
+ignored. *glu help* shows version, license and glu release, *glu
+doctor* the version. A bundle that needs a newer glu gets a warning
+there, when a document loads one of its packages and when *glu init*
+copies one of its templates. A glu without a release number (built
+from source) does not compare.
+
 The stylesheet loads after glu's default CSS and before everything of
 the document (*papersize*, *css:*, the document's own styles), so the
 document overrides the package; *--css* still comes last. *@import*
@@ -377,7 +387,9 @@ from *\_frontmatter.offer*.
 A package documents itself in a doc comment at the top of
 _<name>.lua_: the lines starting with *---*, as for LDoc and the Lua
 language server. The first line is the description *glu list* shows,
-the rest is what *glu help* adds. Without one glu takes a comment
+the rest is what *glu help* adds, written in Markdown (headings with
+*##*, fenced code blocks), which reads well in a terminal and can be
+typeset. Without one glu takes a comment
 starting with */\*\** at the top of _<name>.css_. Blank lines may come
 before the comment, nothing else.
 
@@ -477,6 +489,9 @@ _templates/<name>/_
 _bundles/<name>/_
 	A bundle in a *GLUPATH* directory, with _packages/_ and
 	_templates/_ of its own.
+
+_bundles/<name>/glu-bundle.yaml_
+	Name, version, license and the glu release a bundle needs.
 
 _<output>-aux.json_
 	Persisted aux/_toc state for forward-reference convergence.

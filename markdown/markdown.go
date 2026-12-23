@@ -223,6 +223,11 @@ type Options struct {
 	// key, comma- or space-separated (the --use CLI flag). In HTML mode
 	// it is the only source of packages.
 	Use string
+	// GluVersion is the version of the running glu, compared with the
+	// glu: key of a bundle's glu-bundle.yaml: a package from a bundle
+	// that needs a newer glu gets a warning. Empty means unknown, no
+	// warning.
+	GluVersion string
 }
 
 // resolveOutput chooses the actual PDF output path: opts.OutputPath if
@@ -327,6 +332,7 @@ func ProcessFile(filename string, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("%w: resolving source dir: %s", errkind.IO, err.Error())
 	}
+	warnPackageBundles(fm, sourceDir, opts)
 
 	if opts.DebugMarkdown || opts.DebugHTML {
 		l := newPassState(opts, filename)
@@ -670,6 +676,7 @@ func ProcessHTMLFile(filename string, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("%w: resolving base dir: %s", errkind.IO, err.Error())
 	}
+	warnPackageBundles(Frontmatter{}, baseDir, opts)
 
 	maxPasses := opts.MaxPasses
 	if maxPasses < 1 {

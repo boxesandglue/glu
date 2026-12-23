@@ -36,9 +36,10 @@ var initNow = time.Now
 // search path, a directory templates/<name>/ of a search path entry
 // or of one of its bundles, or one built into glu.
 type projectTemplate struct {
-	Name   string
-	FS     fs.FS  // the files of the template, rooted at the template
-	Origin string // the template directory, or "built-in"
+	Name      string
+	FS        fs.FS  // the files of the template, rooted at the template
+	Origin    string // the template directory, or "built-in"
+	BundleDir string // the bundle the template comes from, if any
 }
 
 // runInit handles `glu init` arguments. Pure positional grammar
@@ -75,6 +76,10 @@ func runInit(args []string, searchPath []string) error {
 	if err != nil {
 		return err
 	}
+	if info, _, err := markdown.ReadBundleInfo(tpl.BundleDir); err == nil && markdown.NeedsNewerGlu(info, Version) {
+		fmt.Fprintf(os.Stderr, "Warning: the template comes from %s, which needs glu %s; this is glu %s\n",
+			tpl.BundleDir, info.Glu, Version)
+	}
 	written, err := scaffold(target, tpl)
 	if err != nil {
 		return err
@@ -105,7 +110,11 @@ func templateIn(root markdown.Root, name string) (projectTemplate, bool) {
 	if !isDir(dir) {
 		return projectTemplate{}, false
 	}
-	return projectTemplate{Name: name, FS: os.DirFS(dir), Origin: dir}, true
+	tpl := projectTemplate{Name: name, FS: os.DirFS(dir), Origin: dir}
+	if root.Bundle != "" {
+		tpl.BundleDir = root.Dir
+	}
+	return tpl, true
 }
 
 func isDir(p string) bool {

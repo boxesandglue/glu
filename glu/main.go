@@ -569,6 +569,7 @@ func dothings() error {
 				Trace:           traceStr,
 				SearchPath:      searchPath,
 				Use:             useStr,
+				GluVersion:      Version,
 			}
 			if err := markdown.ProcessFile(mainfile, opts); err != nil {
 				return err
@@ -587,6 +588,7 @@ func dothings() error {
 				Trace:           traceStr,
 				SearchPath:      searchPath,
 				Use:             useStr,
+				GluVersion:      Version,
 			}
 			if err := markdown.ProcessHTMLFile(mainfile, opts); err != nil {
 				return err

@@ -23,13 +23,16 @@ const (
 // Several items can have the same name: the first one in search order
 // is the one glu init or use: takes, the others are hidden by it.
 type listItem struct {
-	kind    string
-	name    string
-	dir     string // "" for a built-in template
-	bundle  string
-	summary string
-	body    string   // the rest of the doc comment
-	files   []string // the entries of dir, directories with a trailing /
+	kind   string
+	name   string
+	dir    string // "" for a built-in template
+	bundle string
+	// bundleDir is the directory of the bundle, "" if the item does not
+	// come from one.
+	bundleDir string
+	summary   string
+	body      string   // the rest of the doc comment
+	files     []string // the entries of dir, directories with a trailing /
 	// hiddenBy is the directory of the item that is taken instead.
 	hiddenBy string
 	// ambiguous: in more than one bundle of one search path entry and
@@ -129,7 +132,7 @@ func listTemplates(searchPath []string) []listItem {
 }
 
 func templateItem(tpl projectTemplate, bundle string) listItem {
-	it := listItem{kind: kindTemplate, name: tpl.Name, bundle: bundle}
+	it := listItem{kind: kindTemplate, name: tpl.Name, bundle: bundle, bundleDir: tpl.BundleDir}
 	it.summary, it.body = templateDoc(tpl.FS)
 	if tpl.Origin != "built-in" {
 		it.dir = tpl.Origin
@@ -150,7 +153,7 @@ func listPackages(baseDir string, searchPath []string) []listItem {
 	return collect(groups, func(root markdown.Root) []listItem {
 		var items []listItem
 		for _, pkg := range markdown.ListPackages(root) {
-			it := listItem{kind: kindPackage, name: pkg.Name, dir: pkg.Dir, bundle: pkg.Bundle}
+			it := listItem{kind: kindPackage, name: pkg.Name, dir: pkg.Dir, bundle: pkg.Bundle, bundleDir: pkg.BundleDir}
 			it.summary, it.body = markdown.PackageDoc(pkg)
 			if entries, err := os.ReadDir(pkg.Dir); err == nil {
 				it.files = fileNames(entries)
@@ -320,7 +323,10 @@ func printHelp(w io.Writer, items []listItem) {
 	fmt.Fprintf(w, "%s %s (%s)\n", strings.ToUpper(it.kind[:1])+it.kind[1:], it.name, useVerb(it))
 	fmt.Fprintf(w, "  Directory: %s\n", it.place())
 	if it.bundle != "" {
-		fmt.Fprintf(w, "  Bundle:    %s\n", it.bundle)
+		fmt.Fprintf(w, "  Bundle:    %s\n", bundleLine(it.bundle, it.bundleDir))
+		if note := bundleWarning(it.bundleDir); note != "" {
+			fmt.Fprintf(w, "  Warning:   %s\n", note)
+		}
 	}
 	if len(it.files) > 0 {
 		fmt.Fprintf(w, "  Files:     %s\n", strings.Join(it.files, ", "))
@@ -345,6 +351,43 @@ func printHelp(w io.Writer, items []listItem) {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, it.body)
 	}
+}
+
+// bundleLine describes the bundle called name in dir: its name and
+// what its glu-bundle.yaml says about version, license and glu.
+func bundleLine(name, dir string) string {
+	info, found, err := markdown.ReadBundleInfo(dir)
+	if err != nil || !found {
+		return name
+	}
+	var parts []string
+	if info.Version != "" {
+		parts = append(parts, "version "+info.Version)
+	}
+	if info.License != "" {
+		parts = append(parts, "license "+info.License)
+	}
+	if info.Glu != "" {
+		parts = append(parts, "glu "+info.Glu+" or newer")
+	}
+	if len(parts) == 0 {
+		return name
+	}
+	return name + ", " + strings.Join(parts, ", ")
+}
+
+// bundleWarning returns what is wrong with the bundle in dir: its
+// glu-bundle.yaml cannot be read, or it needs a newer glu than this
+// one. "" if nothing is.
+func bundleWarning(dir string) string {
+	info, _, err := markdown.ReadBundleInfo(dir)
+	switch {
+	case err != nil:
+		return err.Error()
+	case markdown.NeedsNewerGlu(info, Version):
+		return fmt.Sprintf("needs glu %s, this is glu %s", info.Glu, Version)
+	}
+	return ""
 }
 
 // withKindHint adds a hint to the error of a package found nowhere
