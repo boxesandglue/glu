@@ -324,6 +324,9 @@ func printHelp(w io.Writer, items []listItem) {
 	fmt.Fprintf(w, "  Directory: %s\n", it.place())
 	if it.bundle != "" {
 		fmt.Fprintf(w, "  Bundle:    %s\n", bundleLine(it.bundle, it.bundleDir))
+		if info, _, err := markdown.ReadBundleInfo(it.bundleDir); err == nil && info.Repository != "" {
+			fmt.Fprintf(w, "  Source:    %s\n", info.Repository)
+		}
 		if note := bundleWarning(it.bundleDir); note != "" {
 			fmt.Fprintf(w, "  Warning:   %s\n", note)
 		}

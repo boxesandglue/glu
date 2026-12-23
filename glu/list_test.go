@@ -184,7 +184,7 @@ func TestWithKindHint(t *testing.T) {
 func TestRunHelpBundleInfo(t *testing.T) {
 	gp := t.TempDir()
 	writeFiles(t, gp, map[string]string{
-		"bundles/cut/" + markdown.BundleFile:           "version: 1.2.0\nlicense: MIT\nglu: 0.0.70\n",
+		"bundles/cut/" + markdown.BundleFile:           "version: 1.2.0\nlicense: MIT\nglu: 0.0.70\nrepository: https://example.com/cut\n",
 		"bundles/cut/packages/ransom/ransom.css":       "/** Cutouts. */\n",
 		"bundles/cut/templates/ransom-letter/note.md":  "# Note\n",
 		"bundles/broken/" + markdown.BundleFile:        "glu: soon\n",
@@ -201,6 +201,7 @@ func TestRunHelpBundleInfo(t *testing.T) {
 	}
 	for _, want := range []string{
 		"  Bundle:    cut, version 1.2.0, license MIT, glu 0.0.70 or newer\n",
+		"  Source:    https://example.com/cut\n",
 		"  Warning:   needs glu 0.0.70, this is glu v0.0.68\n",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -228,7 +229,8 @@ func TestRunHelpBundleInfo(t *testing.T) {
 	if err := runHelp(&out, "plainpkg", t.TempDir(), []string{gp}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "  Bundle:    plain\n") || strings.Contains(out.String(), "Warning") {
+	if !strings.Contains(out.String(), "  Bundle:    plain\n") || strings.Contains(out.String(), "Warning") ||
+		strings.Contains(out.String(), "Source:") {
 		t.Errorf("help plainpkg:\n%s", out.String())
 	}
 }

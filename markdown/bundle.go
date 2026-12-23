@@ -40,6 +40,11 @@ type BundleInfo struct {
 	// Example is the template or directory a preview of the bundle is
 	// made from.
 	Example string `yaml:"example"`
+	// Repository is where the bundle lives, such as
+	// https://github.com/boxesandglue/glu-pkg-ransomnote: its source,
+	// releases and issues. It is information for people; a fork that
+	// keeps the original's value still loads.
+	Repository string `yaml:"repository"`
 }
 
 // ReadBundleInfo reads glu-bundle.yaml from the bundle directory dir.

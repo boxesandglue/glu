@@ -13,7 +13,7 @@ func TestReadBundleInfo(t *testing.T) {
 	writeFiles(t, root, map[string]string{
 		"full/" + BundleFile: "name: ransomnote\nversion: 1.0.0\nsummary: Cut out.\n" +
 			"authors: [A, B]\nlicense: MIT\nkeywords: [fun]\nglu: 0.0.68\nexample: templates/x\n" +
-			"future: ignored\n",
+			"repository: https://example.com/glu-pkg-ransomnote\nfuture: ignored\n",
 		"empty/" + BundleFile:   "\n",
 		"broken/" + BundleFile:  "name: [\n",
 		"badglu/" + BundleFile:  "glu: latest\n",
@@ -26,7 +26,8 @@ func TestReadBundleInfo(t *testing.T) {
 	}
 	if info.Name != "ransomnote" || info.Version != "1.0.0" || info.Summary != "Cut out." ||
 		strings.Join(info.Authors, ",") != "A,B" || info.License != "MIT" ||
-		strings.Join(info.Keywords, ",") != "fun" || info.Glu != "0.0.68" || info.Example != "templates/x" {
+		strings.Join(info.Keywords, ",") != "fun" || info.Glu != "0.0.68" || info.Example != "templates/x" ||
+		info.Repository != "https://example.com/glu-pkg-ransomnote" {
 		t.Errorf("full: %+v", info)
 	}
 

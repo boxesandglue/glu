@@ -341,8 +341,8 @@ is an IO error that names every directory searched.
 
 A *GLUPATH* directory holds _packages/_, _templates/_ (for *glu init*)
 and _bundles/_. A bundle _bundles/<name>/_ has _packages/_ and
-_templates/_ of its own and ships what belongs together, like
-KOMA-Script: a letter package with templates for offers and invoices.
+_templates/_ of its own and ships what belongs together, such as a
+letterhead package with templates for offers and invoices.
 Bundles are searched after the directory's own _packages/_ and
 _templates/_; two bundles of one directory with the same package or
 template are an IO error naming both.
@@ -350,9 +350,10 @@ template are an IO error naming both.
 A bundle describes itself in _glu-bundle.yaml_ at its top: *name*,
 *version*, *summary*, *authors*, *license* (an SPDX identifier),
 *glu* (the oldest glu release it works with, such as _0.0.68_),
-*keywords* and *example*. Every key is optional, unknown keys are
-ignored. *glu help* shows version, license and glu release, *glu
-doctor* the version. A bundle that needs a newer glu gets a warning
+*keywords*, *example* and *repository* (where the bundle lives).
+Every key is optional, unknown keys are ignored. *glu help* shows
+version, license, glu release and repository, *glu doctor* the
+version. A bundle that needs a newer glu gets a warning
 there, when a document loads one of its packages and when *glu init*
 copies one of its templates. A glu without a release number (built
 from source) does not compare.
