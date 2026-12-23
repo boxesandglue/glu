@@ -8,7 +8,7 @@ import (
 // Chroma lays out each line of a code block with display: flex, which htmlbag
 // would report as if the document had asked for it.
 func TestCodeBlockCarriesNoFlex(t *testing.T) {
-	html, err := markdownToHTML("```go\nx := 1\ny := 2\n```\n", Frontmatter{})
+	html, err := markdownToHTML("```go\nx := 1\ny := 2\n```\n", Frontmatter{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

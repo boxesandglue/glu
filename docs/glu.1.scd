@@ -251,6 +251,11 @@ Markdown mode reads YAML front matter between two *---* lines:
 :  list of files to embed, each with _file_ and optional _name_,
    _description_, _mimetype_, _afrelationship_ (default *Alternative*);
    _file_ resolves like *css*
+|  entities
+:  mapping of entity names to HTML: *thinspace: "&#x202F;"* makes
+   *&thinspace;* in the text a narrow no-break space; Lua defines them
+   with *require("glu.markdown").entity(name, value)*, value a string
+   or a function; the frontmatter wins
 
 # MARKDOWN EXTENSIONS
 

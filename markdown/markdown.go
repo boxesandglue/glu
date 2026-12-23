@@ -283,6 +283,7 @@ func newPassState(opts Options, scriptName string) *lua.State {
 	if opts.SetupLua != nil {
 		opts.SetupLua(l)
 	}
+	openMarkdownModule(l)
 	pushArgTable(l, scriptName, opts.ScriptArgs)
 	return l
 }
@@ -401,7 +402,7 @@ func runMarkdownDebug(l *lua.State, filename, sourceDir, body string, fm Frontma
 		fmt.Print(body)
 		return nil
 	}
-	htmlStr, err := markdownToHTML(body, fm)
+	htmlStr, err := markdownToHTML(body, fm, l)
 	if err != nil {
 		return err
 	}
@@ -446,7 +447,7 @@ func runMarkdownPass(l *lua.State, filename, sourceDir, body string, fm Frontmat
 	if err != nil {
 		return false, "", fmt.Errorf("%w: %s", errkind.Lua, err.Error())
 	}
-	htmlStr, err := markdownToHTML(body, fm)
+	htmlStr, err := markdownToHTML(body, fm, l)
 	if err != nil {
 		return false, "", err
 	}
@@ -525,7 +526,7 @@ func newTypographer(langTag string) goldmark.Extender {
 // comes from front matter (highlight-style key), defaulting to github.
 // The optional Markdown extensions are switched through the frontmatter
 // "extensions" key (see mdExtensionDefaults for names and defaults).
-func markdownToHTML(body string, fm Frontmatter) (string, error) {
+func markdownToHTML(body string, fm Frontmatter, l *lua.State) (string, error) {
 	highlightStyle := "github"
 	if s, ok := fm.Extra["highlight-style"].(string); ok {
 		highlightStyle = s
@@ -534,6 +535,13 @@ func markdownToHTML(body string, fm Frontmatter) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: frontmatter extensions: %s", errkind.Typeset, err.Error())
 	}
+	front, err := frontmatterEntities(fm)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", errkind.Typeset, err.Error())
+	}
+	// The document's own entities, from the frontmatter and from
+	// glu.markdown.entity in Lua, l nil for none of the latter.
+	entities := &entityResolver{l: l, front: front}
 	extensions := []goldmark.Extender{
 		extension.Table,
 		extension.Strikethrough,
@@ -548,6 +556,7 @@ func markdownToHTML(body string, fm Frontmatter) (string, error) {
 		// headings keep their suffix syntax via parser.WithAttribute
 		// below.
 		attributes.Extension,
+		&entityExtension{r: entities},
 		highlighting.NewHighlighting(
 			highlighting.WithStyle(highlightStyle),
 		),
@@ -618,6 +627,9 @@ func markdownToHTML(body string, fm Frontmatter) (string, error) {
 	var htmlBuf bytes.Buffer
 	if err := gm.Convert([]byte(body), &htmlBuf, convertOptions...); err != nil {
 		return "", fmt.Errorf("%w: goldmark convert: %s", errkind.Typeset, err.Error())
+	}
+	if entities.err != nil {
+		return "", fmt.Errorf("%w: %s", errkind.Lua, entities.err.Error())
 	}
 	// Strip trailing newline inside <pre><code> blocks (chroma and
 	// goldmark both add one).

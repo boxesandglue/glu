@@ -71,7 +71,7 @@ func TestResolveExtensions(t *testing.T) {
 // error.
 func mustHTML(t *testing.T, body string, fm Frontmatter) string {
 	t.Helper()
-	htmlStr, err := markdownToHTML(body, fm)
+	htmlStr, err := markdownToHTML(body, fm, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestFootnotesAtTheEnd(t *testing.T) {
 			}
 		})
 	}
-	if _, err := markdownToHTML("Text.\n", Frontmatter{Footnotes: "bottom"}); err == nil {
+	if _, err := markdownToHTML("Text.\n", Frontmatter{Footnotes: "bottom"}, nil); err == nil {
 		t.Error("footnotes: bottom is accepted")
 	}
 }
