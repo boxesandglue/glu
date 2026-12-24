@@ -20,9 +20,9 @@
       {
         packages.default = pkgs.buildGoModule rec {
           pname = "glu";
-          version = "0.0.70";
+          version = "0.0.71";
           src = self;
-          vendorHash = "sha256-XT3T+dDb0HSHXqWg1ErBSOa0AUG8dvVgApo6Swv4lrU=";
+          vendorHash = "sha256-t9UfnF6S8qiFa2DhYukFzw7uMSTeqZDySP23yDG7S/c=";
           subPackages = [ "glu" ];
           # The golden tests compare rendered PDFs and need fonts and
           # poppler, which are not available inside the build sandbox.
